@@ -133,10 +133,59 @@ diff -ruN a/apps/lib/kateapp.h b/apps/lib/kateapp.h
      //
      // KTextEditor::Application interface, called by wrappers via invokeMethod
      //
+diff -ruN a/apps/lib/katemdi.cpp b/apps/lib/katemdi.cpp
+--- a/apps/lib/katemdi.cpp
++++ b/apps/lib/katemdi.cpp
+@@ -1769,6 +1769,7 @@
+ {
+     bool old_visible = m_sidebarsVisible;
+     m_sidebarsVisible = visible;
++    KSharedConfig::openConfig()->group(QStringLiteral("General")).writeEntry("Show Side Bars", visible);
+ 
+     for (auto &sidebar : m_sidebars) {
+         sidebar->setVisible(visible);
+@@ -1913,6 +1914,11 @@
+     // first save this stuff
+     m_restoreConfigGroup = cg;
+ 
++    // Whether the sidebars show is a katerc setting shared by every session, not stored per session,
++    // so it applies to new sessions too; updating the toggle action applies it.
++    m_sidebarsVisible = KSharedConfig::openConfig()->group(QStringLiteral("General")).readEntry("Show Side Bars", true);
++    m_guiClient->updateSidebarsVisibleAction();
++
+     if (!m_restoreConfigGroup.isValid() || !m_restoreConfigGroup.exists()) {
+         m_restoreConfigGroup = {};
+         return;
+@@ -1936,9 +1942,6 @@
+     }
+ 
+     setToolViewStyle(static_cast<KMultiTabBar::KMultiTabBarStyle>(m_restoreConfigGroup.readEntry("Kate-MDI-Sidebar-Style", static_cast<int>(toolViewStyle()))));
+-    // after reading m_sidebarsVisible, update the GUI toggle action
+-    m_sidebarsVisible = m_restoreConfigGroup.readEntry("Kate-MDI-Sidebar-Visible", true);
+-    m_guiClient->updateSidebarsVisibleAction();
+ }
+ 
+ void MainWindow::finishRestore()
+@@ -2003,7 +2006,6 @@
+ 
+     // save sidebar style
+     config.writeEntry("Kate-MDI-Sidebar-Style", static_cast<int>(toolViewStyle()));
+-    config.writeEntry("Kate-MDI-Sidebar-Visible", m_sidebarsVisible);
+ 
+     // save the sidebars
+     for (auto &sidebar : m_sidebars) {
 diff -ruN a/apps/lib/katepluginmanager.cpp b/apps/lib/katepluginmanager.cpp
 --- a/apps/lib/katepluginmanager.cpp
 +++ b/apps/lib/katepluginmanager.cpp
-@@ -63,6 +63,8 @@
+@@ -13,6 +13,7 @@
+ 
+ #include <KConfig>
+ #include <KConfigGroup>
++#include <KSharedConfig>
+ #include <KPluginFactory>
+ #include <KTextEditor/Plugin>
+ #include <KTextEditor/SessionConfigInterface>
+@@ -63,6 +64,8 @@
  
      constexpr PluginNameAndSortOrder defaultPlugins[] = {
          {.name = "katefiletreeplugin", .sortOrder = -1000},
@@ -145,6 +194,46 @@ diff -ruN a/apps/lib/katepluginmanager.cpp b/apps/lib/katepluginmanager.cpp
          {.name = "katesearchplugin", .sortOrder = -900},
          {.name = "kateprojectplugin", .sortOrder = -800},
          {.name = "tabswitcherplugin", .sortOrder = -100},
+@@ -102,7 +105,8 @@
+             }
+         }
+ 
+-        info.load = info.defaultLoad; // keep this in load, too, to avoid new sessions kill that info on writeConfig
++        // Start from the katerc choice: switching sessions writes the load state before reading it.
++        info.load = KConfigGroup(KSharedConfig::openConfig(), QStringLiteral("Kate Plugins")).readEntry(saveName, info.defaultLoad);
+         info.plugin = nullptr;
+         m_pluginList.push_back(info);
+         unique.insert(saveName);
+@@ -118,15 +122,12 @@
+     unloadAllPlugins();
+ 
+     /**
+-     * ask config object
++     * Which plugins load is a katerc setting shared by every session, new ones included, not
++     * stored per session.
+      */
+-    if (config) {
+-        KConfigGroup cg = KConfigGroup(config, QStringLiteral("Kate Plugins"));
+-
+-        // disable all plugin if no config, beside the ones marked as default load
+-        for (auto &pluginInfo : m_pluginList) {
+-            pluginInfo.load = cg.readEntry(pluginInfo.saveName(), pluginInfo.defaultLoad);
+-        }
++    KConfigGroup cg = KConfigGroup(KSharedConfig::openConfig(), QStringLiteral("Kate Plugins"));
++    for (auto &pluginInfo : m_pluginList) {
++        pluginInfo.load = cg.readEntry(pluginInfo.saveName(), pluginInfo.defaultLoad);
+     }
+ 
+     /**
+@@ -153,7 +154,7 @@
+ {
+     Q_ASSERT(config);
+ 
+-    KConfigGroup cg = KConfigGroup(config, QStringLiteral("Kate Plugins"));
++    KConfigGroup cg = KConfigGroup(KSharedConfig::openConfig(), QStringLiteral("Kate Plugins"));
+     for (const KatePluginInfo &plugin : std::as_const(m_pluginList)) {
+         QString saveName = plugin.saveName();
+ 
 diff -ruN a/apps/lib/katestashmanager.cpp b/apps/lib/katestashmanager.cpp
 --- a/apps/lib/katestashmanager.cpp
 +++ b/apps/lib/katestashmanager.cpp

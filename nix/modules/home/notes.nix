@@ -3,6 +3,7 @@
 # - saves that stash a second after each edit, not only when a tab opens or closes or Kate
 #   quits, so typed text survives a crash or power loss;
 # - opens an empty note whenever Kate is opened without files, reusing the running instance;
+# - reads which plugins load and whether the sidebars show from katerc, not from each session;
 # - loads the note-titles plugin (kate-notetitles/) by default. Once typing pauses, the plugin
 #   asks a background agent (`spawnkit-notes`, Claude Code by default) for a title and saves the
 #   untitled note under it in the notes directory, where Kate's autosave keeps it current.
@@ -66,6 +67,25 @@ in
       default = 20;
       description = "Text an untitled note needs before it is named.";
     };
+    sidebars = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Show Kate's tool view sidebars (documents, search, output, diagnostics). Toggle them in
+        Kate with View > Tool Views > Show Sidebars (Ctrl+Alt+Shift+F); the next switch restores this.
+      '';
+    };
+    plugins = lib.mkOption {
+      type = lib.types.attrsOf lib.types.bool;
+      default = {
+        # Programming tools a note taker does not need: Git and projects, language servers (the
+        # outline and diagnostics) and the embedded terminal.
+        kateprojectplugin = false;
+        lspclientplugin = false;
+        katekonsoleplugin = false;
+      };
+      description = "Kate plugins switched on or off, by plugin id; unlisted plugins keep Kate's default.";
+    };
   };
 
   config = lib.mkIf (config.personal.desktop.enable && config.personal.desktop.plasma) {
@@ -101,11 +121,22 @@ in
           "Last Session" = "Notes";
           "Stash new unsaved files" = true;
           "Stash unsaved file changes" = true;
+          # The patch reads this and the plugins from katerc for every session.
+          "Show Side Bars" = cfg.sidebars;
         };
+        "Kate Plugins" = cfg.plugins;
         "KTextEditor Document" = {
           "Auto Save" = true;
           "Auto Save Interval" = 2;
           "Auto Save On Focus Out" = true;
+          "On-The-Fly Spellcheck" = true;
+        };
+        "KTextEditor View" = {
+          "Show Word Count" = true;
+          "Show Line Count" = true;
+          "Scroll Past End" = true;
+          # A plain scrollbar, not the code minimap.
+          "Scroll Bar MiniMap" = false;
         };
       };
     };
