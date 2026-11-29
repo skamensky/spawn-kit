@@ -318,6 +318,14 @@ let
   # Ubuntu's /bin/sh is dash, which prints "trap: ERR: bad trap" and never notices a failed
   # layout script. Its startup module is self-contained, so swap in a copy that runs under bash.
   # Fails loudly once upstream changes the shebang.
+  # Kate is the note taker: its "Notes" session stashes unsaved tabs and restores them, and the
+  # patch saves that stash a second after each edit instead of only when a tab opens or closes
+  # or Kate quits, so typed text survives a crash or power loss.
+  kate = pkgs.callPackage ./plasma-qt.nix { } (
+    pkgs.kdePackages.kate.overrideAttrs (old: {
+      patches = (old.patches or [ ]) ++ [ ./kate-autosave.patch ];
+    })
+  );
   plasmaManagerStartup = "${inputs.plasma-manager}/modules/startup.nix";
   plasmaManagerStartupText = builtins.readFile plasmaManagerStartup;
   plasmaManagerStartupBash =
@@ -491,6 +499,12 @@ in
         ];
         command = "${pkgs.callPackage ./plasma-qt.nix { } pkgs.copyq}/bin/copyq toggle";
       };
+      # Meta+N brings up the notes, starting Kate if it is not running.
+      hotkeys.commands.kate-notes = {
+        name = "Notes";
+        key = "Meta+N";
+        command = "${kate}/bin/kate -s Notes";
+      };
       # Windows' Ctrl+Shift+Esc. The spawnkit-task-manager service catches it while Citrix or the
       # VM holds the keyboard and KWin's shortcuts are off.
       hotkeys.commands.spawnkit-task-manager = {
@@ -548,6 +562,14 @@ in
           };
         }
       ];
+      # Kate always reopens the one named "Notes" session (stashing skips anonymous sessions), with
+      # every unsaved tab, untitled or not, restored as it was; quitting never asks to save.
+      configFile.katerc.General = {
+        "Startup Session" = "last";
+        "Last Session" = "Notes";
+        "Stash new unsaved files" = true;
+        "Stash unsaved file changes" = true;
+      };
       configFile.spectaclerc = {
         General = {
           clipboardGroup = "PostScreenshotCopyImage";
@@ -847,6 +869,7 @@ in
       recursive = true;
     };
     home.packages = with pkgs; [
+      kate
       plasmaTheme
       taskManagerTool
       layan
