@@ -44,18 +44,19 @@
   personal.clients.taildrop = true;
 
   # Weekly money report (bank-records-automation spending/refresh.py): log into the banks that
-  # need no person, rebuild the ledger, have a headless Claude analyst write the report and
-  # email it. The bank sites reject headless browsers, so it drives Chrome on the desktop
+  # need no person, rebuild the ledger, have headless Claude analysts write the report and the
+  # month-by-month themes, publish the full report to the safe-phone VM behind a secret link
+  # (gcloud IAP) and email Shmuel and Roni the summary with that link. The bank sites reject headless browsers, so it drives Chrome on the desktop
   # session and needs Shmuel logged in; Persistent runs it on the next wake after a missed Sunday.
   systemd.user.services.weekly-finances = {
-    Unit.Description = "Collect bank exports and email the weekly financial report";
+    Unit.Description = "Collect bank exports, publish the money report and email its summary";
     Service = {
       Type = "oneshot";
       WorkingDirectory = "${config.home.homeDirectory}/repos/skamensky/bank-records-automation";
       Environment = [
         "PATH=${config.home.homeDirectory}/.local/share/mise/shims:${config.home.profileDirectory}/bin:/usr/bin:/bin"
       ];
-      ExecStart = "${config.home.homeDirectory}/.local/share/mise/shims/uv run -q spending/refresh.py --send shmuelkamensky@gmail.com";
+      ExecStart = "${config.home.homeDirectory}/.local/share/mise/shims/uv run -q spending/refresh.py --send";
       TimeoutStartSec = "2h";
     };
   };
