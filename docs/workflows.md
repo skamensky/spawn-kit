@@ -66,6 +66,19 @@ MOK enrollment; log in again for groups. Then perform the explicit Home Manager
 switch above and native graphics-bridge setup. See [host automation](../ansible/README.md)
 for dry-run limits and [Windows setup](windows-vm.md) for its second stage.
 Home Manager activation alone never runs Ansible or creates the sentinel.
+
+That first apply also installs the root host service. From then on, host changes
+need no sudo or password: commit, push to main, then from a clean checkout at that
+commit run
+
+```bash
+host-config service-plan
+host-config service-apply
+```
+
+which run main's tip as root and stream the output (details in
+[host automation](../ansible/README.md)). This is how agents apply host changes
+unattended.
 Authenticate required applications separately; identities and sessions stay out
 of Git and the Nix store.
 

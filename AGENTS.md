@@ -16,6 +16,10 @@ Use `nix/modules/home/` Home Manager modules for user packages, shell configurat
 repository bootstrap and user services. Use `nix/modules/nixos/` only on
 NixOS. Ubuntu kernel drivers and system services stay with Ubuntu. Their automation
 belongs in `ansible/`, with host-specific values under `hosts/<profile>/`. Apply host changes explicitly with `host-config`; never run it from Home Manager.
+After the first sudo apply, agents apply host changes without a password: push to main,
+then run `host-config service-plan` and `host-config service-apply`, which run the
+committed tip of main as root through the `host_service` role (see `ansible/README.md`).
+Hand Shmuel `host-config apply --ask-become-pass` only when that service is not installed.
 User services belong in Home Manager. Keep `docs/ubuntu-migration.md` the complete
 migration guide and distinguish offline checks from native host/VM acceptance.
 
