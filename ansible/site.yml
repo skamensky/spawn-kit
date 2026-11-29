@@ -58,6 +58,8 @@
       when: cfg.plasma
     - role: plasma_notifications
       when: cfg.plasma
+    - role: kmessagebox_copy
+      when: cfg.plasma
     - role: dolphin
       when: cfg.plasma
   post_tasks:

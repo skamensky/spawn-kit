@@ -1,0 +1,59 @@
+---
+# KDE's message dialogs (KMessageBox and KMessageDialog: "Could not find the program", KIO errors
+# and questions) copy their text with Ctrl+C or Ctrl+X: the selection, or else the title, message,
+# list and details, as Qt's own QMessageBox does. Every Ubuntu KDE program, plasmashell included,
+# loads them from Ubuntu's KWidgetsAddons, so the role rebuilds that library from the same pinned
+# source with kmessagebox-copy.patch and puts it in place of Ubuntu's file through dpkg-divert.
+# Programs from Nix use Nix's KWidgetsAddons and keep the stock dialogs.
+- name: Inspect installed Ubuntu packages
+  ansible.builtin.package_facts:
+    manager: apt
+- name: Require the KWidgetsAddons release the patch is built from
+  ansible.builtin.assert:
+    that: (ansible_facts.packages['libkf6widgetsaddons6'] | first).version is search('^' ~ kwidgetsaddons_version | regex_escape ~ '-')
+    fail_msg: >-
+      Ubuntu's libkf6widgetsaddons6 is {{ (ansible_facts.packages['libkf6widgetsaddons6'] | first).version }}; set
+      kwidgetsaddons_version and kwidgetsaddons_sha256 to that release and recheck kmessagebox-copy.patch.
+  when: not ansible_check_mode
+- name: Install KWidgetsAddons' build dependencies
+  ansible.builtin.apt:
+    name: [cmake, ninja-build, dpkg-dev, extra-cmake-modules, qt6-base-dev]
+    install_recommends: false
+    state: present
+  when: not ansible_check_mode
+- name: Create the KWidgetsAddons build directory
+  ansible.builtin.file:
+    path: "{{ kmessagebox_copy_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+- name: Download Ubuntu's pinned KWidgetsAddons source
+  ansible.builtin.get_url:
+    # Ubuntu's orig tarball is KDE's release tarball (same sha256), served by Ubuntu's archive.
+    url: http://archive.ubuntu.com/ubuntu/pool/universe/k/kf6-kwidgetsaddons/kf6-kwidgetsaddons_{{ kwidgetsaddons_version }}.orig.tar.xz
+    dest: "{{ kmessagebox_copy_dir }}/kf6-kwidgetsaddons_{{ kwidgetsaddons_version }}.orig.tar.xz"
+    checksum: sha256:{{ kwidgetsaddons_sha256 }}
+    owner: root
+    group: root
+    mode: '0644'
+  register: kmessagebox_copy_source
+- name: Install the patch's build files
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ kmessagebox_copy_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "{{ '0755' if item == 'build.sh' else '0644' }}"
+  loop: [kmessagebox-copy.patch, build.sh]
+  register: kmessagebox_copy_files
+- name: Check for Ubuntu's diverted KWidgetsAddons
+  ansible.builtin.stat:
+    path: "{{ kmessagebox_copy_library }}.distrib"
+  register: kmessagebox_copy_diverted
+- name: Build and install the patched KWidgetsAddons
+  ansible.builtin.command:
+    argv: ["{{ kmessagebox_copy_dir }}/build.sh", "{{ kmessagebox_copy_dir }}", "{{ kwidgetsaddons_version }}", "{{ kmessagebox_copy_library }}"]
+  when: >-
+    not ansible_check_mode and (not kmessagebox_copy_diverted.stat.exists or kmessagebox_copy_source is changed
+    or kmessagebox_copy_files is changed)

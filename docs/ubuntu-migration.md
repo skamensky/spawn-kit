@@ -720,6 +720,18 @@ GNOME stays installed, so the session is chosen at login and the trial is revers
   so a popup or a history entry copies its title and text as plain text. The fork
   keeps `X-Plasma-Provides: org.kde.plasma.notifications`; after a Plasma upgrade,
   update `plasma_workspace_version` and its sha256 and refresh the patch.
+  KDE's message dialogs (KMessageBox and KMessageDialog, such as plasmashell's
+  "Could not find the program") copy their text with Ctrl+C or Ctrl+X: the selection,
+  or else the title, message, list and details. The `kmessagebox_copy` host role
+  (Plasma hosts only) rebuilds Ubuntu's KWidgetsAddons from its sha256-pinned orig
+  tarball with `kmessagebox-copy.patch` and Ubuntu's build flags under
+  `/var/cache/spawnkit/kmessagebox-copy`, and replaces the versioned
+  `libKF6WidgetsAddons.so.<version>` through `dpkg-divert` (Ubuntu's copy stays beside
+  it as `.distrib`). An apt upgrade installs the new release under a new file name, so
+  the stock dialogs return until `kwidgetsaddons_version` and its sha256 are updated;
+  the role's assert fails until then. Programs from Nix keep the stock dialogs.
+  Running programs pick the patched library up when they restart (2026-11-29: built
+  for 6.24.0 and checked offline under Xvfb; not yet applied on the laptop).
   WhatsApp is pinned to the panel. Its launcher opens web.whatsapp.com in a
   dedicated Chrome profile (`~/.local/share/spawnkit/whatsapp-chrome`, logged in
   once by QR code) with DevTools on 127.0.0.1:9333. The `spawnkit-badges` user

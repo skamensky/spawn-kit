@@ -1,0 +1,117 @@
+diff -ruN ../a/kwidgetsaddons-6.24.0/src/kmessagebox.cpp kwidgetsaddons-6.24.0/src/kmessagebox.cpp
+--- src/kmessagebox.cpp
++++ src/kmessagebox.cpp
+@@ -334,6 +334,7 @@
+ 
+     topLayout->addWidget(buttons);
+     topLayout->setSizeConstraint(QLayout::SetFixedSize);
++    installCopyShortcut(dialog);
+ 
+     if (!usingListWidget && !usingScrollArea && !usingSqueezedTextLabel && details.isEmpty()) {
+         dialog->setFixedSize(dialog->sizeHint() + QSize(10, 10));
+diff -ruN ../a/kwidgetsaddons-6.24.0/src/kmessagebox_p.cpp kwidgetsaddons-6.24.0/src/kmessagebox_p.cpp
+--- src/kmessagebox_p.cpp
++++ src/kmessagebox_p.cpp
+@@ -9,7 +9,15 @@
+ 
+ #include "loggingcategory.h"
+ 
++#include <QAction>
++#include <QClipboard>
+ #include <QCoreApplication>
++#include <QDialog>
++#include <QGuiApplication>
++#include <QLabel>
++#include <QListWidget>
++#include <QTextBrowser>
++#include <QTextDocumentFragment>
+ #include <QPluginLoader>
+ #include <QSettings>
+ #include <QStandardPaths>
+@@ -146,4 +154,52 @@
+     s_notifyInterface = notifyInterface;
+ }
+ 
++
++static QString plainText(const QLabel *label)
++{
++    if (label->textFormat() == Qt::PlainText || (label->textFormat() == Qt::AutoText && !Qt::mightBeRichText(label->text()))) {
++        return label->text();
++    }
++    return QTextDocumentFragment::fromHtml(label->text()).toPlainText();
++}
++
++void installCopyShortcut(QDialog *dialog)
++{
++    auto *copy = new QAction(dialog);
++    copy->setShortcuts({QKeySequence::Copy, QKeySequence::Cut});
++    copy->setShortcutContext(Qt::WindowShortcut);
++    QObject::connect(copy, &QAction::triggered, dialog, [dialog] {
++        QStringList parts;
++        const auto widgets = dialog->findChildren<QWidget *>();
++        for (const QWidget *widget : widgets) {
++            if (const auto *label = qobject_cast<const QLabel *>(widget)) {
++                if (label->hasSelectedText()) {
++                    QGuiApplication::clipboard()->setText(label->selectedText());
++                    return;
++                }
++                if (!label->text().isEmpty()) {
++                    parts << plainText(label);
++                }
++            } else if (const auto *list = qobject_cast<const QListWidget *>(widget)) {
++                for (int row = 0; row < list->count(); ++row) {
++                    parts << list->item(row)->text();
++                }
++            } else if (const auto *browser = qobject_cast<const QTextBrowser *>(widget)) {
++                if (browser->textCursor().hasSelection()) {
++                    QGuiApplication::clipboard()->setText(browser->textCursor().selection().toPlainText());
++                    return;
++                }
++                if (!browser->document()->isEmpty()) {
++                    parts << browser->toPlainText();
++                }
++            }
++        }
++        if (!dialog->windowTitle().isEmpty()) {
++            parts.prepend(dialog->windowTitle());
++        }
++        QGuiApplication::clipboard()->setText(parts.join(QLatin1String("\n\n")));
++    });
++    dialog->addAction(copy);
++}
++
+ } // KMessageBox namespace
+diff -ruN ../a/kwidgetsaddons-6.24.0/src/kmessagebox_p.h kwidgetsaddons-6.24.0/src/kmessagebox_p.h
+--- src/kmessagebox_p.h
++++ src/kmessagebox_p.h
+@@ -10,6 +10,8 @@
+ #include <kmessageboxdontaskagaininterface.h>
+ #include <kmessageboxnotifyinterface.h>
+ 
++class QDialog;
++
+ namespace KMessageBox
+ {
+ KMessageBoxDontAskAgainInterface *dontAskAgainInterface();
+@@ -18,6 +20,10 @@
+ 
+ bool isNotifyInterfaceLoaded();
+ 
++// Ctrl+C and Ctrl+X copy the dialog's text: the selection, or else the title, message, list and
++// details. (tech.shmuel: Spawnkit's kwidgetsaddons_copy patch)
++void installCopyShortcut(QDialog *dialog);
++
+ } // KMessageBox
+ 
+ #endif /* KMESSAGEBOX_P_H */
+diff -ruN ../a/kwidgetsaddons-6.24.0/src/kmessagedialog.cpp kwidgetsaddons-6.24.0/src/kmessagedialog.cpp
+--- src/kmessagedialog.cpp
++++ src/kmessagedialog.cpp
+@@ -165,6 +165,7 @@
+     }
+ 
+     setNotifyEnabled(true);
++    KMessageBox::installCopyShortcut(this);
+ 
+     // If the dialog is rejected, e.g. by pressing Esc, done() signal connected to the button box
+     // won't be emitted

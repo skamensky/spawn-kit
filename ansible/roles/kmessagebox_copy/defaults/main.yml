@@ -1,0 +1,6 @@
+---
+# Must match Ubuntu's libkf6widgetsaddons6: the patched library replaces that package's file.
+kwidgetsaddons_version: 6.24.0
+kwidgetsaddons_sha256: dfe563e58b0d8c72e8a1da4f379f03610552d8663eac613e47a2a6a384c20107
+kmessagebox_copy_dir: /var/cache/spawnkit/kmessagebox-copy
+kmessagebox_copy_library: /usr/lib/{{ ansible_facts.architecture }}-linux-gnu/libKF6WidgetsAddons.so.{{ kwidgetsaddons_version }}
