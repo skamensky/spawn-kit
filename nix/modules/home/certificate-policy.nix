@@ -8,6 +8,9 @@
     CURL_CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
     NIX_SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
     DENO_TLS_CA_STORE = "system";
-    NODE_OPTIONS = "--use-openssl-ca";
+    # Node's system store (OpenSSL's default paths on Linux). Claude Code sets the
+    # same variable for its shells; the older --use-openssl-ca in NODE_OPTIONS
+    # makes Node refuse to start next to it.
+    NODE_USE_SYSTEM_CA = "1";
   };
 }

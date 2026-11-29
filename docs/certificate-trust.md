@@ -30,7 +30,7 @@ removes matching entries from Java's shared store, which may retain roots after
 an OS bundle update. Normal package updates are still required.
 
 Home Manager's `certificate-policy.nix` directs newly started user clients to
-the maintained system bundle. Node uses `--use-openssl-ca`; Deno uses `system`.
+the maintained system bundle. Node uses `NODE_USE_SYSTEM_CA=1`; Deno uses `system`.
 NixOS exports the corresponding root blacklist through `nixosModules.default`.
 These settings do not change existing processes or applications that explicitly
 select independent trust stores. The NixOS declaration is composition/build
