@@ -11,7 +11,9 @@ properties [--executable] TARGET
 An application scores by how its name matches the query (whole name, name prefix, word prefix,
 initials, letters in order from a word's start, substring, then keywords, generic name and command, then a fuzzy subsequence), plus
 what it has learned: apps launched after typing this query, or one it extends or shortens, rank
-higher, and so, a little, do apps launched often and recently.
+higher, and so, a little, do apps launched often and recently. A declared preference
+(~/.config/spawnkit/search.json, {"prefer": {"note": "org.kde.kate.desktop"}}) puts its app first
+for that query, any start of it of three letters or more, and anything typed after it.
 """
 import configparser
 import json
@@ -28,6 +30,7 @@ from urllib.parse import unquote, urlsplit
 NAME = "tech.shmuel.apps"
 PATH = "/runner"
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "spawnkit/search.json"
+PREFERENCES = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "spawnkit/search.json"
 LIMIT = 12
 HALF_LIFE_DAYS = 14
 
@@ -206,15 +209,29 @@ class History:
         return min(app["count"] * 0.5 ** (age_days / HALF_LIFE_DAYS) / 10, 1.0)
 
 
+def preferences():
+    try:
+        return json.loads(PREFERENCES.read_text())["prefer"]
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+def preferred(query):
+    """The apps declared for this query, a start of it, or a query it starts."""
+    return {app_id for typed, app_id in preferences().items()
+            if (len(query) > 2 and typed.lower().startswith(query)) or query.startswith(typed.lower())}
+
+
 def search(catalog, history, text):
     query = " ".join(text.lower().split())
     if not query:
         return []
     results = []
+    first = preferred(query)
     for app in catalog.current().values():
-        base = text_score(query, app)
+        base = 150 if app.id in first else text_score(query, app)
         if base:
-            learned = history.boost(query, app.id)
+            learned = 1.0 if app.id in first else history.boost(query, app.id)
             score = base + 40 * learned + 10 * history.frecency(app.id)
             results.append((score, learned, app))
     results.sort(key=lambda r: (-r[0], r[2].lname))

@@ -22,6 +22,7 @@
     ./desktop.nix
     ./disk-usage.nix
     ./plasma.nix
+    ./notes.nix
     ./wallpaper.nix
   ];
   options.personal = {

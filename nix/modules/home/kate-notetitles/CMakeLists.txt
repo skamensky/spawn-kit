@@ -1,0 +1,3 @@
+kate_add_plugin(notetitlesplugin)
+target_link_libraries(notetitlesplugin PRIVATE KF6::TextEditor)
+target_sources(notetitlesplugin PRIVATE notetitlesplugin.cpp)

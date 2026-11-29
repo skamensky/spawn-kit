@@ -1,0 +1,7 @@
+{
+    "KPlugin": {
+        "Id": "tech.shmuel.notetitles",
+        "Name": "Note Titles",
+        "Description": "Names untitled notes with a background agent (spawnkit-notes) and saves them to the notes folder"
+    }
+}
