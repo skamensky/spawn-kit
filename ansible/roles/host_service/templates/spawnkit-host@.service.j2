@@ -7,4 +7,6 @@ After=network-online.target nix-daemon.service
 Type=oneshot
 ExecStart=/usr/bin/python3 -I /usr/local/libexec/spawnkit/host-service.py {{ item }} %i
 Environment=HOME=/root
+# Ansible otherwise logs every module call to the journal, which the streamed run output shows.
+Environment=ANSIBLE_NO_TARGET_SYSLOG=True
 TimeoutStartSec=infinity
