@@ -221,6 +221,15 @@ def search(catalog, history, text):
     return results[:LIMIT]
 
 
+def session_environment():
+    """The user manager's current environment. The service starts at boot, before the login
+    session imports its PATH, so its own environment lacks the Nix profile and launchers that
+    name a bare program (Exec=kate) failed with "Could not find the program"."""
+    result = subprocess.run(["systemctl", "--user", "show-environment", "--output=json"],
+                            capture_output=True, text=True, check=False)
+    return json.loads(result.stdout) if result.returncode == 0 else None
+
+
 def launch(app_id, query, history, catalog):
     app = catalog.current().get(app_id)
     if app is None:
@@ -228,6 +237,7 @@ def launch(app_id, query, history, catalog):
     # kioclient starts D-Bus-activated apps (Ptyxis, most GNOME apps); `kstart --application`
     # waits forever on them without starting anything.
     subprocess.Popen(["kioclient", "exec", str(app.path)], start_new_session=True,
+                     env=session_environment(),
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     # Plasma's recent and frequent lists read this usage database.
     subprocess.run(["qdbus6", "org.kde.ActivityManager", "/ActivityManager/Resources",
