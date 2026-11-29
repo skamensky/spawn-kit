@@ -1,0 +1,10 @@
+[Unit]
+Description=Spawnkit host-config {{ item }} of main at %i
+Wants=network-online.target
+After=network-online.target nix-daemon.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/spawnkit/host-service.py {{ item }} %i
+Environment=HOME=/root
+TimeoutStartSec=infinity

@@ -498,9 +498,33 @@ def start_detached(name, held, notify, gui):
     return False
 
 
+def service_run(repo, action):
+    """Run host-config ACTION as root through spawnkit-host-ACTION@HEAD.service, showing its output.
+
+    The service runs only the tip of main on GitHub, so HEAD must be committed and pushed there.
+    """
+    if subprocess.check_output(["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=no"], text=True).strip():
+        raise ValueError(f"{repo} has uncommitted changes; the service runs only what is pushed to main")
+    run(["git", "-C", str(repo), "fetch", "--quiet", "origin", "main"])
+    head, tip = (subprocess.check_output(["git", "-C", str(repo), "rev-parse", ref], text=True).strip() for ref in ("HEAD", "FETCH_HEAD"))
+    if head != tip:
+        raise ValueError(f"HEAD {head} is not the tip of main on GitHub ({tip}); push it, or pull and rerun")
+    unit = f"spawnkit-host-{action}@{head}.service"
+    journal = subprocess.Popen(["journalctl", "--follow", "--output=cat", "--since=now", "--unit", unit])
+    try:
+        time.sleep(1)
+        # A oneshot unit: start returns when the run ends, and fails when it fails.
+        result = subprocess.run(["systemctl", "start", unit], check=False)
+        time.sleep(1)
+    finally:
+        journal.terminate()
+    if result.returncode:
+        raise ValueError(f"{unit} failed; see journalctl --unit {unit}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["select", "inventory", "check", "render", "plan", "apply", "facts", "vm-define", "vm-start", "vm-stop", "vm-force-stop", "vm-pause", "vm-resume", "vm-restart", "vm-view", "vm-console", "vm-exec", "gpu-status", "gpu-holders", "gpu-release", "vm-install", "guest-media", "guest-bootstrap", "guest-plan", "guest-apply"])
+    parser.add_argument("action", choices=["select", "inventory", "check", "render", "plan", "apply", "facts", "vm-define", "vm-start", "vm-stop", "vm-force-stop", "vm-pause", "vm-resume", "vm-restart", "vm-view", "vm-console", "vm-exec", "gpu-status", "gpu-holders", "gpu-release", "vm-install", "guest-media", "guest-bootstrap", "guest-plan", "guest-apply", "service-plan", "service-apply"])
     parser.add_argument("--repo", type=Path, default=selector().default_repo(), help="Defaults to the enclosing checkout")
     parser.add_argument("--host", help="Explicit profile; normal selection shares the Home Manager registry")
     parser.add_argument("--hostname", default=socket.gethostname())
@@ -564,6 +588,9 @@ def main():
         elif args.action == "vm-install":
             native_only()
             install_windows(repo, profile, cfg, revision, args)
+        elif args.action in ("service-plan", "service-apply"):
+            native_only()
+            service_run(repo, args.action.removeprefix("service-"))
         elif args.action == "gpu-holders":
             print(json.dumps(guard_holders(), indent=2))
         elif args.action == "gpu-release":

@@ -31,6 +31,16 @@ Host settings are shared defaults in `hosts/default/system.yml`, extended by
 `--vars-file` accepts local non-secret installation settings; permanent settings
 belong in Git. The inventory is generated, not separately maintained.
 
+Once a host has been applied, `host-config service-plan` and `host-config service-apply`
+plan or apply without sudo or a password, so an agent working as `shmuel` can change
+the host unattended. They start `spawnkit-host-plan@REVISION.service` or
+`spawnkit-host-apply@REVISION.service` (the `host_service` role), which a polkit rule
+lets `shmuel` start, and stream its journal. The service runs as root, fetches main
+into its own clone under `/var/lib/spawnkit/host-service`, refuses unless REVISION is
+main's tip on GitHub, builds `host-config` from that clone and runs it there. The local
+checkout must therefore be clean and pushed; root never runs the user's writable
+checkout or Nix profile. Whoever can push to main can thereby change the host as root.
+
 `check` is syntax-only and unprivileged. `plan` is Ansible check/diff mode and
 needs sudo for host inspection; it never writes the enrollment sentinel. A fresh
 host's unavailable packages/services cannot all be simulated: package installation,

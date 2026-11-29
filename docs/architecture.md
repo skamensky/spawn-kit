@@ -33,7 +33,9 @@ and selecting a client are separate decisions. `laptop-wsl` remains client-only.
 `home-config check/build` validates without changing the home. `home-config switch`
 is explicit. `host-config check` validates playbooks; `host-config plan` previews;
 `host-config apply` invokes privileged Ansible setup. No login hook, Home Manager
-activation, scheduled pull or boot timer runs an Ansible apply.
+activation, scheduled pull or boot timer runs an Ansible apply. `host-config
+service-apply` is the same explicit apply without a password: a polkit-allowed root
+service runs it on the tip of GitHub's main (see `ansible/README.md`).
 
 Only a successful explicit host apply creates `/etc/spawnkit/enabled`. The NixOS
 integration declares the same path when included in an activated NixOS system.

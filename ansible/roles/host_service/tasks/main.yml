@@ -1,0 +1,47 @@
+---
+# Lets the Spawnkit user, and so an agent working as that user, plan and apply the host
+# configuration without sudo: `host-config service-plan` and `service-apply` start
+# spawnkit-host-ACTION@REVISION.service, which polkit allows without a password. The service runs
+# host-config as root from its own clone of GitHub's main, and only when REVISION is main's tip, so
+# root runs nothing but published commits. Anyone who can push to main can therefore change this
+# host as root without a prompt; that is the point of the service.
+- name: Install git for the service's clone
+  ansible.builtin.apt:
+    name: git
+    install_recommends: false
+    state: present
+  when: not ansible_check_mode
+- name: Install the host-config service helper
+  ansible.builtin.copy:
+    src: host-service.py
+    dest: /usr/local/libexec/spawnkit/host-service.py
+    owner: root
+    group: root
+    mode: '0755'
+- name: Create the service's root-only state directory
+  ansible.builtin.file:
+    path: /var/lib/spawnkit/host-service
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+- name: Install the host-config plan and apply services
+  ansible.builtin.template:
+    src: spawnkit-host@.service.j2
+    dest: /etc/systemd/system/spawnkit-host-{{ item }}@.service
+    owner: root
+    group: root
+    mode: '0644'
+  loop: [plan, apply]
+  register: host_service_units
+- name: Reload systemd for the host-config services
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: host_service_units is changed and not ansible_check_mode
+- name: Let the Spawnkit user start the host-config services without a password
+  ansible.builtin.template:
+    src: 50-spawnkit-host.rules.j2
+    dest: /etc/polkit-1/rules.d/50-spawnkit-host.rules
+    owner: root
+    group: root
+    mode: '0644'

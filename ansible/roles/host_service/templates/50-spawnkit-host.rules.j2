@@ -1,0 +1,9 @@
+// {{ cfg.user }} may start spawnkit-host-plan@REVISION.service and spawnkit-host-apply@REVISION.service
+// without a password. They run host-config as root only on the tip of main on GitHub.
+polkit.addRule(function (action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "{{ cfg.user }}" &&
+        action.lookup("verb") == "start" &&
+        /^spawnkit-host-(plan|apply)@[0-9a-f]{40}\.service$/.test(action.lookup("unit"))) {
+        return polkit.Result.YES;
+    }
+});
