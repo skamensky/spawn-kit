@@ -356,12 +356,25 @@ in
     xdg.mimeApps = {
       enable = true;
       defaultApplications = lib.mkIf pkgs.stdenv.hostPlatform.isx86_64 (
+        # Every type Brave's desktop entry claims goes to Chrome; left unset, Brave wins them.
         lib.genAttrs [
           "text/html"
+          "text/xml"
           "x-scheme-handler/http"
           "x-scheme-handler/https"
           "x-scheme-handler/about"
           "x-scheme-handler/unknown"
+          "x-scheme-handler/chromium"
+          "application/pdf"
+          "application/rdf+xml"
+          "application/rss+xml"
+          "application/xhtml+xml"
+          "application/xhtml_xml"
+          "application/xml"
+          "image/gif"
+          "image/jpeg"
+          "image/png"
+          "image/webp"
         ] (_: "google-chrome.desktop")
         // lib.genAttrs [
           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
