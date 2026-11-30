@@ -21,6 +21,7 @@
     ./claude-sessions.nix
     ./desktop.nix
     ./disk-usage.nix
+    ./events.nix
     ./plasma.nix
     ./notes.nix
     ./wallpaper.nix

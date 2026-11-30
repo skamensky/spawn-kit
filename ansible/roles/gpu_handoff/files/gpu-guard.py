@@ -130,6 +130,17 @@ def desktop_seat(cfg, attached, sysfs=SYSFS, rule=SEAT_RULE, stopped=STOPPED_SER
         subprocess.run(['/usr/bin/udevadm', 'trigger', '--action=change', '--settle', *nodes], check=True, timeout=60)
     if attached:
         gpu_services(True, stopped)
+        emit_reclaim(cfg)
+
+
+def emit_reclaim(cfg):
+    """Tell the desktop user's Spawnkit hooks that Linux has the RTX again (Home Manager's spawnkit-event@).
+
+    Programs that stepped aside for Windows (rtx-release) restart on it. Queued, not awaited:
+    nothing in the user's session may hold up or fail the handoff.
+    """
+    subprocess.run(['/usr/bin/systemctl', '--user', f'--machine={cfg["user"]}@.host', 'start', '--no-block',
+                    'spawnkit-event@rtx-reclaim.service'], check=False, capture_output=True, timeout=30)
 
 
 def holders(nodes):

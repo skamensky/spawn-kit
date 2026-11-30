@@ -8,6 +8,7 @@ required. Native execution of the new host/VM automation is still a migration st
 | Responsibility | Source | Applied location |
 | --- | --- | --- |
 | User packages, aliases, dotfiles, user services | `nix/modules/home/` | Home Manager generation and home symlinks |
+| Event hooks (`spawnkit-events`) | `personal.events` in `nix/modules/home/` | `~/.config/spawnkit/events/<event>/<hook>`, `spawnkit-event@.service` |
 | Shared dependency pins | Root `flake.nix`, `flake.lock` | Nix store |
 | Host selection | `hosts/registry.json` | Both `home-config` and `host-config` use it |
 | User profile differences | `hosts/<profile>/home.nix` | Home Manager |

@@ -199,6 +199,17 @@ host-config gpu-holders   # JSON: Linux programs holding the RTX, each with "clo
 host-config gpu-release --pid N [--pid M] [--force]   # SIGTERM (then SIGKILL) closable holders
 ```
 
+Programs step aside for Windows through Spawnkit events (`spawnkit-events list`
+shows the subscribers; `nix/modules/home/events.nix`). `host-config` emits
+`rtx-release` before the detach, and the root guard emits `rtx-reclaim` through
+the user unit `spawnkit-event@rtx-reclaim` whenever the RTX is back on the desktop
+seat (after Windows stops, a cancelled start or a timed-out handoff). Between the
+two, `$XDG_RUNTIME_DIR/spawnkit/without-rtx.env` limits services that read it to
+Intel's Vulkan driver and Mesa's EGL, since NVIDIA's open the RTX just by loading.
+The resident Ptyxis reads it and restarts on each event when no terminal is open;
+with one open it stays in the checklist, and closing it there brings it back on
+Intel.
+
 The `--gui` checklist is a front end over `gpu-holders` and `gpu-release`; agents
 call those directly, then `vm-start`. `/etc/sudoers.d/50-spawnkit-gpu-handoff`
 lets the user run exactly the guard's `status`, `holders`, `detach-desktop`,
@@ -298,14 +309,15 @@ drivers and `nvidia-smi -L`. It never forces power-off; on timeout it reports
 which of the two did not happen. A Windows installer without guest power handling
 may need shutdown from inside Windows.
 
-1. The launcher starts the dedicated NAT network if needed and detaches the RTX
-   from the desktop seat (`gpu-guard.py detach-desktop`, a runtime udev rule under
-   `/run`). If nothing still holds the RTX it asks libvirt to start the domain.
+1. The launcher starts the dedicated NAT network if needed, emits the Spawnkit
+   event `rtx-release` (below) and detaches the RTX from the desktop seat
+   (`gpu-guard.py detach-desktop`, a runtime udev rule under `/run`). If nothing still holds the RTX it asks libvirt to start the domain.
    With `--gui` (the desktop entry) and anything holding the RTX, a checklist
    groups every holder into ones Spawnkit closes and ones it cannot (`gpu-guard.py holders`), with how each releases the RTX and its command line:
    your own programs are checked and get SIGTERM, then a SIGKILL after 10 s once
-   you confirm **Force quit** in the same window; the compositor and Xwayland need
-   a logout, which the window offers once the rest has closed; a service or another
+   you confirm **Force quit** in the same window; the compositor and Xwayland of
+   the login session (its `session.slice` or `session-N.scope` cgroup; a nested or
+   headless test KWin is an ordinary program) need a logout, which the window offers once the rest has closed; a service or another
    user's process must be stopped by its owner (the `systemctl stop` command is
    shown, with a copy button, and the window says plainly that nothing has been
    closed). **Start without RTX** starts Windows without it instead (see below);

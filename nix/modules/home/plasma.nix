@@ -1002,6 +1002,8 @@ in
         BusName = "org.gnome.Ptyxis";
         ExecStart = "/usr/bin/ptyxis --gapplication-service";
         Environment = [ "LD_PRELOAD=${gapplicationHold}/lib/gapplication-hold.so" ];
+        # Present while Windows has the RTX; see the rtx-release hooks below.
+        EnvironmentFile = "-%t/spawnkit/without-rtx.env";
         Restart = "always";
         RestartSec = 1;
       };
@@ -1014,6 +1016,29 @@ in
         SystemdService = "ptyxis.service";
       };
     };
+    # GTK loads every Vulkan driver and EGL vendor, and NVIDIA's open the RTX just by loading,
+    # so the resident Ptyxis held it all session. Around Windows it restarts with or without
+    # without-rtx.env (virtualization.nix), keeping the terminal resident on Intel meanwhile.
+    # A restart would close open terminals, so with one open it stays put: the RTX dialog
+    # lists it, and closing it there brings it straight back on Intel (Restart=always).
+    personal.events =
+      let
+        restartIfIdle = ''
+          pid=$(systemctl --user show --property=MainPID --value ptyxis.service)
+          [ "''${pid:-0}" -gt 0 ] || exit 0
+          for agent in $(${pkgs.procps}/bin/pgrep --parent "$pid" --exact ptyxis-agent); do
+            if ${pkgs.procps}/bin/pgrep --parent "$agent" >/dev/null; then
+              echo "Ptyxis has open terminals; left as it is"
+              exit 0
+            fi
+          done
+          systemctl --user restart ptyxis.service
+        '';
+      in
+      lib.mkIf config.personal.virtualization.enable {
+        rtx-release."50-ptyxis" = restartIfIdle;
+        rtx-reclaim."50-ptyxis" = restartIfIdle;
+      };
     systemd.user.services.spawnkit-task-manager = {
       Unit = {
         Description = "Ctrl+Shift+Esc from the keyboards, for when a window holds the keyboard";

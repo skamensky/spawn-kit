@@ -33,8 +33,8 @@ def gpu_config():
 
 
 
-def holder(pid, name='python3', closable=True):
-    return {'pid': pid, 'name': name, 'command': f'{name} job', 'uid': os.getuid(), 'closable': closable}
+def holder(pid, name='python3', closable=True, session=False):
+    return {'pid': pid, 'name': name, 'command': f'{name} job', 'uid': os.getuid(), 'closable': closable, 'session': session}
 
 UNATTEND = '{urn:schemas-microsoft-com:unattend}'
 
@@ -364,6 +364,8 @@ class GPUHandoff(unittest.TestCase):
                 self.assertIn('ENV{ID_SEAT}="spawnkit-gpu-handoff"', lines[0])
                 self.assertIn(str(drm), run.call_args.args[0])
                 guard.desktop_seat(cfg, True, sysfs=root, rule=rule, stopped=root / 'services.json')
+                self.assertEqual(run.call_args.args[0][-1], 'spawnkit-event@rtx-reclaim.service')
+                self.assertIn(f'--machine={cfg["user"]}@.host', run.call_args.args[0])
             self.assertFalse(rule.exists())
 
     def test_awaiting_holders_returns_the_gpu_to_the_desktop_on_timeout(self):
@@ -388,18 +390,45 @@ class GPUHandoff(unittest.TestCase):
         with patch.object(cli.os, 'readlink', side_effect=exes.__getitem__), patch.object(cli, 'parent_pid', side_effect=parents.__getitem__), \
                 patch.object(cli.subprocess, 'check_output', return_value=json.dumps(raw)), \
                 patch.object(cli.Path, 'read_bytes', return_value=b'chrome\0--restore'):
-            self.assertEqual(cli.guard_holders(), [raw[0] | {'pid': 20, 'command': 'chrome --restore', 'closable': True}])
+            self.assertEqual(cli.guard_holders(), [raw[0] | {'pid': 20, 'command': 'chrome --restore', 'session': False, 'closable': True}])
 
     def test_holders_mark_session_and_foreign_processes_unclosable(self):
         raw = [{'pid': 1, 'name': 'Xorg', 'command': 'Xorg', 'uid': os.getuid()},
                {'pid': 2, 'name': 'python3', 'command': 'python3 a.py', 'uid': os.getuid() + 1},
                {'pid': 3, 'name': 'python3', 'command': 'python3 b.py', 'uid': os.getuid()}]
         with patch.object(cli.subprocess, 'check_output', return_value=json.dumps(raw)), \
-                patch.object(cli, 'GPU_RESERVATION', Path('/nonexistent')):
+                patch.object(cli, 'GPU_RESERVATION', Path('/nonexistent')), patch.object(cli, 'runs_login_session', return_value=True):
             self.assertEqual([h['closable'] for h in cli.guard_holders()], [False, False, True])
         with patch.object(cli, 'GPU_RESERVATION', Path(__file__)):
             with self.assertRaisesRegex(ValueError, 'assigned to Windows'):
                 cli.guard_holders()
+
+    def test_a_compositor_outside_the_login_session_is_an_ordinary_program(self):
+        raw = [{'pid': 1, 'name': 'kwin_wayland', 'command': 'kwin_wayland --virtual', 'uid': os.getuid()}]
+        for in_session, closable, release in ((True, False, 'logout'), (False, True, 'close')):
+            with patch.object(cli.subprocess, 'check_output', return_value=json.dumps(raw)), \
+                    patch.object(cli, 'GPU_RESERVATION', Path('/nonexistent')), patch.object(cli, 'app_root', return_value=1), \
+                    patch.object(cli, 'runs_login_session', return_value=in_session):
+                [found] = cli.guard_holders()
+            self.assertEqual((found['closable'], cli.release(found)), (closable, release))
+
+    def test_login_session_is_read_from_the_cgroup(self):
+        cgroups = {
+            '0::/user.slice/user-1000.slice/user@1000.service/session.slice/plasma-kwin_wayland.service\n': True,
+            '0::/user.slice/user-1000.slice/session-2.scope\n': True,
+            '0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-com.anthropic.Claude-1.scope\n': False,
+        }
+        for cgroup, expected in cgroups.items():
+            with patch.object(cli.Path, 'read_text', return_value=cgroup):
+                self.assertEqual(cli.runs_login_session(1), expected, cgroup)
+
+    def test_start_emits_rtx_release_before_the_detach(self):
+        calls = []
+        with patch.object(cli.subprocess, 'run', side_effect=lambda a, **k: calls.append(a) or subprocess.CompletedProcess(a, 3)), \
+                patch.object(cli.subprocess, 'check_output', side_effect=lambda a, **k: calls.append(a) or '[]'):
+            self.assertTrue(cli.start_windows('windows', notify=False, gui=False))
+        self.assertEqual(calls[1], ['systemctl', '--user', 'start', 'spawnkit-event@rtx-release.service'])
+        self.assertIn('detach-desktop', calls[2])
 
     def test_release_refuses_unclosable_and_unknown_pids(self):
         held = [holder(10, closable=False)]
@@ -444,7 +473,7 @@ class GPUHandoff(unittest.TestCase):
         return patch.object(cli, 'UiDialog', FakeUi), sent
 
     def test_picker_lists_session_holders_and_leaves_them_to_logout(self):
-        held = [holder(10, name='gnome-shell', closable=False), holder(11)]
+        held = [holder(10, name='gnome-shell', closable=False, session=True), holder(11)]
         dialog, sent = self.picker({'action': 'close', 'pids': [10, 11]}, {'action': 'logout'})
         with dialog, patch.object(cli.os, 'kill') as kill, patch.object(cli, 'guard_holders', side_effect=[held, held[:1]]):
             self.assertEqual(cli.close_holders(held), (held[:1], True))
@@ -455,7 +484,7 @@ class GPUHandoff(unittest.TestCase):
         self.assertEqual(sent[-1]['left'], [{'pid': 10, 'name': 'gnome-shell', 'release': 'logout'}])
 
     def test_picker_can_start_without_the_rtx(self):
-        held = [holder(10, name='gnome-shell', closable=False)]
+        held = [holder(10, name='gnome-shell', closable=False, session=True)]
         dialog, sent = self.picker({'action': 'without_rtx'})
         with dialog, patch.object(cli, 'run') as attach:
             self.assertEqual(cli.close_holders(held, offer_without_rtx=True), (None, False))
@@ -465,6 +494,7 @@ class GPUHandoff(unittest.TestCase):
     def test_start_refuses_to_wait_for_holders_a_logout_cannot_release(self):
         powerd = holder(10, name='nvidia-powerd', closable=False) | {'uid': 0}
         with patch.object(cli.subprocess, 'run', return_value=subprocess.CompletedProcess([], 3)), \
+                patch.object(cli, 'GPU_RESERVATION', Path('/nonexistent')), \
                 patch.object(cli.subprocess, 'check_output', return_value=json.dumps([powerd])), \
                 patch.object(cli, 'run') as run:
             with self.assertRaisesRegex(ValueError, 'nvidia-powerd'):
@@ -544,7 +574,7 @@ class GPUHandoff(unittest.TestCase):
             self.assertTrue(all(c.args[0][1] == 'is-active' for c in run.call_args_list))
 
     def test_start_logs_out_when_the_dialog_asked_for_it(self):
-        shell = holder(10, name='kwin_wayland', closable=False)
+        shell = holder(10, name='kwin_wayland', closable=False, session=True)
         with patch.object(cli.subprocess, 'run', return_value=subprocess.CompletedProcess([], 3)) as run, \
                 patch.object(cli.subprocess, 'check_output', side_effect=[json.dumps([shell]), json.dumps({'timeout': 600})]), \
                 patch.object(cli, 'guard_holders', return_value=[shell]), \

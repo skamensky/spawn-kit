@@ -24,7 +24,8 @@ from spawnkit_host import bootstrap_settings, guest_inventory, inventory, load_c
 GPU_RESERVATION = Path("/run/spawnkit/gpu-owner.json")
 # Passwordless through the gpu_handoff sudoers rule, which lists these exact command lines.
 GUARD = ["sudo", "/usr/bin/python3", "-I", "/usr/local/libexec/spawnkit/gpu-guard.py"]
-# Holders only a logout releases; the picker never offers to kill them.
+# Display servers only a logout releases when they run the login session; the picker never
+# offers to kill those. Another instance (a nested or headless test compositor) is an ordinary program.
 SESSION_HOLDERS = {"Xorg", "gnome-shell", "Xwayland", "kwin_wayland"}
 
 
@@ -250,6 +251,21 @@ def descendants(pid):
     return tree
 
 
+def emit(event):
+    """Run the user's hooks for a Spawnkit event (spawnkit-events, Home Manager) and wait for them."""
+    subprocess.run(["systemctl", "--user", "start", f"spawnkit-event@{event}.service"], check=False)
+
+
+def runs_login_session(pid):
+    """Whether pid is part of the graphical login session: Plasma's session.slice units or a logind session scope."""
+    try:
+        cgroup = Path(f"/proc/{pid}/cgroup").read_text()
+    except OSError:
+        return False
+    parts = cgroup.strip().rsplit(":", 1)[-1].split("/")
+    return "session.slice" in parts or any(p.startswith("session-") and p.endswith(".scope") for p in parts)
+
+
 def guard_holders():
     """RTX holders, one per program, each marked closable unless only a logout or another user can release it.
 
@@ -259,7 +275,8 @@ def guard_holders():
         raise ValueError("The RTX is assigned to Windows; no Linux program holds it")
     programs = {}
     for h in json.loads(subprocess.check_output([*GUARD, "holders"], text=True)):
-        h = h | {"closable": h["name"] not in SESSION_HOLDERS and h["uid"] == os.getuid()}
+        session = h["name"] in SESSION_HOLDERS and runs_login_session(h["pid"])
+        h = h | {"session": session, "closable": not session and h["uid"] == os.getuid()}
         if h["closable"] and (root := app_root(h["pid"])) != h["pid"]:
             try:
                 command = Path(f"/proc/{root}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
@@ -306,7 +323,7 @@ def release(holder):
     """How a holder lets go of the RTX: closed here, at logout, or by stopping its service."""
     if holder["closable"]:
         return "close"
-    if holder["name"] in SESSION_HOLDERS:
+    if holder["session"]:
         return "logout"
     return "service"
 
@@ -461,6 +478,9 @@ def start_windows(name, notify, gui):
     if subprocess.run(["systemctl", "is-active", "--quiet", "spawnkit-windows-handoff.service"]).returncode == 0:
         raise ValueError("Windows already starts once you log out; to cancel, run "
                          "sudo systemctl stop spawnkit-windows-handoff, then host-config vm-view again")
+    # Subscribed programs let go of the RTX first (a resident terminal restarts on Intel);
+    # the guard's attach-desktop emits rtx-reclaim whenever the RTX comes back.
+    emit("rtx-release")
     held = json.loads(subprocess.check_output([*GUARD, "detach-desktop"], text=True))
     try:
         return start_detached(name, held, notify, gui)
@@ -472,13 +492,15 @@ def start_windows(name, notify, gui):
 def start_detached(name, held, notify, gui):
     """start_windows after the detach: close holders, start now, or schedule the start for the logout."""
     logout = False
+    # The guard's raw list, grouped per program and classified.
+    held = guard_holders() if held else []
     if held and gui:
-        held, logout = close_holders(guard_holders(), offer_without_rtx=True)
+        held, logout = close_holders(held, offer_without_rtx=True)
         if held is None:
             run([*GUARD, "attach-desktop"])
             start_without_rtx(name)
             return True
-    if stuck := sorted({h["name"] for h in held if not h["closable"] and h["name"] not in SESSION_HOLDERS}):
+    if stuck := sorted({h["name"] for h in held if not h["closable"] and not h["session"]}):
         # A logout cannot release these, so waiting for one would only time out.
         raise ValueError("A logout does not release the RTX from " + ", ".join(stuck) + "; stop it (a service: "
                          "sudo systemctl stop <name>) or start Windows without the RTX")

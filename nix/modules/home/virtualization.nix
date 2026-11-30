@@ -80,6 +80,24 @@
         default.clock.min-quantum = 512
       }
     '';
+    # Windows is about to take the RTX (rtx-release, emitted by host-config before the
+    # detach) or Linux has it back (rtx-reclaim, emitted by the root GPU guard once the
+    # RTX is on the desktop seat again). While Windows has it, user services restarted
+    # with EnvironmentFile=-%t/spawnkit/without-rtx.env load only Intel's Vulkan driver
+    # and Mesa's EGL; NVIDIA's open the RTX just by loading. Programs subscribe their own
+    # restart hooks after this one (10- sorts first).
+    personal.events = {
+      rtx-release."10-without-rtx-env" = ''
+        mkdir -p "$XDG_RUNTIME_DIR/spawnkit"
+        printf '%s\n' \
+          VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.json \
+          __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json \
+          > "$XDG_RUNTIME_DIR/spawnkit/without-rtx.env"
+      '';
+      rtx-reclaim."10-without-rtx-env" = ''
+        rm -f "$XDG_RUNTIME_DIR/spawnkit/without-rtx.env"
+      '';
+    };
     # Launchers live in ~/.local/share/applications rather than the profile: GNOME
     # Shell never notices launchers added to a profile directory that a switch
     # replaces, so a new one stays out of the dock until the next login.
