@@ -38,7 +38,7 @@ TRACKING = re.compile(r"^(__cft__|__tn__|__xts__|eid|ref|refid|fref|hc_ref|paipv
 
 # Runs in the page: one record per result in the search/feed column. Facebook's class names are
 # generated, so this relies on ARIA roles (feed, article, main) and links only.
-EXTRACT = """
+EXTRACT = r"""
 () => {
   const main = document.querySelector('[role="main"]') || document.body;
   const feed = main.querySelector('[role="feed"]');
@@ -48,15 +48,35 @@ EXTRACT = """
     const links = [...el.querySelectorAll('a[href]')]
       .map(a => ({text: (a.innerText || a.getAttribute('aria-label') || '').trim(), href: a.href}))
       .filter(l => l.href.startsWith('http') && !l.href.includes('/hashtag/'));
-    const text = (el.innerText || '').trim();
+    const text = (el.innerText || '').replace(/\u034f/g, '').split('\n')
+      .map(l => l.trim()).filter(l => l && !/^[\s·\u2060]*$/.test(l)).join('\n');
     const image = el.querySelector('image, img');
     return {text, links, image: image ? (image.getAttribute('xlink:href') || image.src || null) : null};
   }).filter(r => r.text);
 }
 """
 
-EXPAND = """
+# Facebook pads posts against scrapers: decoy "Facebook" spans parked far off-screen, and
+# timestamps spelled as one-letter spans in a flex row, where absolutely positioned letters are
+# decoys and CSS order arranges the real ones. Hide the decoys and put the real letters in
+# DOM order so innerText reads as the page looks. It only edits this command's own tab.
+EXPAND = r"""
 () => {
+  const main = document.querySelector('[role="main"]') || document.body;
+  for (const el of main.querySelectorAll('span, div')) {
+    const r = el.getBoundingClientRect();
+    if (r.width && r.right < -1000) el.style.display = 'none';
+  }
+  for (const row of main.querySelectorAll('span, a')) {
+    const kids = [...row.children];
+    if (kids.length < 3 || !kids.every(k => k.tagName === 'SPAN' && k.textContent.replace(/\u034f/g, '').length <= 1)) continue;
+    if (getComputedStyle(row).display !== 'flex') continue;
+    const real = kids.filter(k => getComputedStyle(k).position !== 'absolute');
+    kids.filter(k => !real.includes(k)).forEach(k => k.remove());
+    real.sort((a, b) => (+getComputedStyle(a).order) - (+getComputedStyle(b).order));
+    row.textContent = real.map(k => k.textContent).join('');
+    row.style.display = 'inline';
+  }
   let n = 0;
   for (const b of document.querySelectorAll('[role="main"] div[role="button"]')) {
     const t = (b.innerText || '').trim();
@@ -197,12 +217,24 @@ def shape(raw):
         links.append({"text": link["text"], "url": href})
     titled = [link for link in links if link["text"]]
     return {
-        "title": titled[0]["text"] if titled else raw["text"].split("\n", 1)[0],
+        # The first link is usually the avatar ("Profile photo of …"); the first line is the name.
+        "title": raw["text"].split("\n", 1)[0],
         "url": titled[0]["url"] if titled else (links[0]["url"] if links else None),
         "text": raw["text"],
         "links": links,
         "image": raw["image"],
     }
+
+
+def permalinks(page):
+    # A post's timestamp link is href="#" until the mouse is over it; hovering fills in the
+    # post's own URL. Only links still unresolved are hovered, so each scroll costs little.
+    links = page.locator('[role="main"] a[href="#"]')
+    for i in range(min(links.count(), 40)):
+        try:
+            links.nth(i).hover(timeout=1500)
+        except Exception:
+            pass
 
 
 def collect(page, limit, max_scrolls):
@@ -211,6 +243,8 @@ def collect(page, limit, max_scrolls):
     stalled = 0
     for _ in range(max_scrolls + 1):
         page.evaluate(EXPAND)
+        permalinks(page)
+        page.wait_for_timeout(500)
         current = [shape(r) for r in page.evaluate(EXTRACT)]
         if len(current) >= limit:
             return current[:limit]
