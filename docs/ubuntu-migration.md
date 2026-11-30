@@ -795,14 +795,21 @@ GNOME stays installed, so the session is chosen at login and the trial is revers
   script instead of starting it again, so Kate opens no new note; the result's
   "Open a new window" action starts another (the entry's `new-window` desktop
   action where it has one). A start skips KIO, which cost about a second: a
-  D-Bus-activatable app gets `Activate` (2026-11-30: a Ptyxis window 60 to 210 ms
-  after Enter, from 1.2 s through `kioclient`), any other runs its `Exec` line in
+  D-Bus-activatable app gets `Activate` (2026-11-30: a window of a running Ptyxis
+  60 to 210 ms after Enter, from 1.2 s through `kioclient`), any other runs its `Exec` line in
   an `app-spawnkit-*.scope`, and only `Terminal=true` entries still go through
   `kioclient`. Each pick is recorded with the activity manager, which keeps the
   recent list current. `spawnkit-search query TEXT` prints the ranking as JSON,
   `launch APP [--query Q] [--new-window]` does what Enter does and prints whether
   it focused or launched, and `history` the rest; learning lives
-  in `~/.local/state/spawnkit/search.json`. Right-clicking an application, file or
+  in `~/.local/state/spawnkit/search.json`. Ptyxis itself needs about 1.7 s to
+  start and used to quit with its last window, so the user service `ptyxis.service`
+  starts it at login and keeps it resident: a preloaded shim
+  (`gapplication-hold.c`) holds the GApplication, and the user D-Bus service file
+  routes activation to that unit. A terminal opened after closing all the others
+  appears in about 0.1 to 0.3 s (nested KWin session, 2026-11-30; the first window
+  after login about 0.7 s). The unit is not restarted on a switch, since that
+  would close every terminal. Right-clicking an application, file or
   folder in the menu offers Properties, and an application also Executable
   Properties, the real file its `Exec` line runs; `spawnkit-search properties
   [--executable] TARGET` is the same action, opening the file manager's dialog.

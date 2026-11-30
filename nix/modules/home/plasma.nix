@@ -272,6 +272,11 @@ let
     libraries = [ pkgs.python3Packages.dbus-next ];
     flakeIgnore = [ "E501" "F821" "F722" "W503" ];
   } (builtins.readFile ./plasma-search.py);
+  # Keeps a GApplication service resident after its last window closes (see the C source).
+  gapplicationHold = pkgs.runCommandCC "gapplication-hold" { hardeningDisable = [ "all" ]; } ''
+    mkdir -p $out/lib
+    $CC -shared -fPIC -O2 -nostdlib -o $out/lib/gapplication-hold.so ${./gapplication-hold.c}
+  '';
   # Hides Places entries and sections (Dolphin's panel and KDE's file dialogs).
   placesTool = pkgs.writers.writePython3Bin "spawnkit-places" {
     flakeIgnore = [ "E501" ];
@@ -978,6 +983,36 @@ in
         Restart = "on-failure";
       };
       Install.WantedBy = [ "graphical-session.target" ];
+    };
+    # Ptyxis (Ubuntu's terminal) takes about 1.7 s to start and quits with its last window, so
+    # every terminal opened after closing the others paid that. This service starts it at login
+    # and keeps it resident, so a window opens in 0.1-0.3 s; D-Bus activation (the Start menu,
+    # `ptyxis --new-window`) reaches it through the service file below. It is not restarted on a
+    # switch, which would close every terminal.
+    systemd.user.services.ptyxis = {
+      Unit = {
+        Description = "Ptyxis terminal, resident between windows";
+        PartOf = [ "graphical-session.target" ];
+        After = [ "graphical-session.target" ];
+        ConditionPathExists = "/usr/bin/ptyxis";
+        X-RestartIfChanged = false;
+      };
+      Service = {
+        Type = "dbus";
+        BusName = "org.gnome.Ptyxis";
+        ExecStart = "/usr/bin/ptyxis --gapplication-service";
+        Environment = [ "LD_PRELOAD=${gapplicationHold}/lib/gapplication-hold.so" ];
+        Restart = "always";
+        RestartSec = 1;
+      };
+      Install.WantedBy = [ "graphical-session.target" ];
+    };
+    xdg.dataFile."dbus-1/services/org.gnome.Ptyxis.service".text = lib.generators.toINI { } {
+      "D-BUS Service" = {
+        Name = "org.gnome.Ptyxis";
+        Exec = "/usr/bin/ptyxis --gapplication-service";
+        SystemdService = "ptyxis.service";
+      };
     };
     systemd.user.services.spawnkit-task-manager = {
       Unit = {
