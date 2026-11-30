@@ -21,6 +21,7 @@
     ./claude-sessions.nix
     ./desktop.nix
     ./clipboard-sync.nix
+    ./facebook.nix
     ./disk-usage.nix
     ./events.nix
     ./plasma.nix

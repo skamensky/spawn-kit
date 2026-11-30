@@ -739,6 +739,12 @@ GNOME stays installed, so the session is chosen at login and the trial is revers
   launcher API, and the task manager draws that count on the icon's corner.
   `spawnkit-badges set APP N` and `list` drive it by hand (2026-11-05: a set count
   showed on the WhatsApp icon).
+  `spawnkit-facebook` gives agents Facebook as Shmuel (search, profiles, groups,
+  posts; JSON out) through another dedicated Chrome profile
+  (`~/.local/share/spawnkit/facebook-chrome`, DevTools on 127.0.0.1:9334), logged in
+  once by hand with `spawnkit-facebook login`. Commands attach to that window when it
+  is open and otherwise run a headless Chrome on the profile. The profile uses
+  `--password-store=basic` so headless runs from any shell can read its cookies.
   The fork also draws a pill under a launcher's icon from the service's `Tags`
   D-Bus property (`spawnkit-badges tags` prints it as JSON). While the Windows VM
   runs (`virsh domstate` of `windows_name` in `/etc/spawnkit/windows.json`), its
