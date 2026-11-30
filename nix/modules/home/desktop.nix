@@ -55,11 +55,11 @@ let
     }
   '';
   # Sends each text copy to the phone (spawnkit-clipboard push), whether another app copied it or it
-  # was picked from CopyQ's history. Skipped: what came from the phone (its marker), password
-  # managers' secrets, items CopyQ hides, and image-only copies.
+  # was picked from CopyQ's history. Skipped: the primary selection, password managers' secrets,
+  # items CopyQ hides and image-only copies; push itself skips what just came from the phone.
   copyqShareWithPhone = pkgs.writeText "copyq-share-with-phone.js" ''
     function spawnkitSendToPhone() {
-      if (dataFormats().indexOf('application/x-spawnkit-from-phone') >= 0) return
+      if (!isClipboard()) return
       if (str(data('x-kde-passwordManagerHint')) === 'secret') return
       if (str(data('application/x-copyq-hidden')) === '1') return
       var text = data('text/plain')

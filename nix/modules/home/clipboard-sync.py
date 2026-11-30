@@ -6,10 +6,14 @@ and deletes everything the phone copied, and hands the newest to CopyQ. Every
 connect takes first, so what was copied while the laptop was off arrives at once.
 
 push (which CopyQ runs on each copy) queues stdin in an outbox and pokes serve,
-which sends it; nothing is lost while offline. status prints the daemon's state
+which sends it; nothing is lost while offline. CopyQ reports the copy serve
+makes too, and some copies twice, so push skips text serve just received and
+text it queued a moment ago (by hash; CopyQ's monitor never sees custom formats,
+so a marker cannot do this). status prints the daemon's state
 as JSON. No Tailscale: everything goes over HTTPS to Supabase.
 """
 import argparse
+import hashlib
 import asyncio
 import json
 import os
@@ -29,13 +33,15 @@ URL = "https://hektjzqidoxtmlqocqbo.supabase.co"
 # The project's publishable key, the same one the phone app is built with; not a secret.
 KEY = "sb_publishable_BufW7Fl1SqNo5OvJCe5S9A_WYHXUfWd"
 ORIGIN = "laptop"
-MARKER = "application/x-spawnkit-from-phone"
 MAX_CHARS = 1_048_576
 TOPIC = "realtime:clipboard"
 HELPER = Path.home() / "repos/skamensky/personal-gcp/scripts/personal-secrets.py"
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "spawnkit-clipboard"
 OUTBOX = STATE / "outbox"
 STATUS = STATE / "status.json"
+RECENT = STATE / "recent.json"
+REPEAT_SECONDS = 5
+ECHO_SECONDS = 60
 SOCKET = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "spawnkit-clipboard.sock"
 
 
@@ -102,6 +108,25 @@ def rest(session, path, body):
         return response.read().decode()
 
 
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def recent():
+    try:
+        return json.loads(RECENT.read_text())
+    except (OSError, ValueError):
+        return {"received": [], "pushed": None, "pushed_at": 0}
+
+
+def remember(**changes):
+    state = recent() | changes
+    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    part = RECENT.with_suffix(f".{os.getpid()}.part")
+    part.write_text(json.dumps(state))
+    part.replace(RECENT)
+
+
 def waiting():
     return sorted(OUTBOX.glob("*.txt")) if OUTBOX.is_dir() else []
 
@@ -130,9 +155,12 @@ class Daemon:
         if not items:
             return
         newest = items[-1]["content"]
-        # CopyQ owns the clipboard and its history; the marker keeps the copy from going back to the phone.
+        # Remembered first, so push recognises the copy CopyQ is about to report.
+        now = time.time()
+        kept = [entry for entry in recent()["received"] if now - entry[1] < ECHO_SECONDS]
+        remember(received=kept + [[digest(item["content"]), now] for item in items])
         process = await asyncio.create_subprocess_exec(
-            "copyq", "copy", MARKER, "1", "text/plain", "-",
+            "copyq", "copy", "-",
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL,
         )
         await process.communicate(newest.encode())
@@ -238,6 +266,14 @@ def push(_args):
     if not text.strip() or len(text) > MAX_CHARS:
         print(json.dumps({"queued": False}))
         return
+    seen = recent()
+    hashed = digest(text)
+    now = time.time()
+    echo = any(entry[0] == hashed and now - entry[1] < ECHO_SECONDS for entry in seen["received"])
+    if echo or (hashed == seen["pushed"] and now - seen["pushed_at"] < REPEAT_SECONDS):
+        print(json.dumps({"queued": False}))
+        return
+    remember(pushed=hashed, pushed_at=now)
     OUTBOX.mkdir(parents=True, exist_ok=True, mode=0o700)
     name = f"{time.time_ns():020d}-{uuid.uuid4()}"
     part = OUTBOX / f"{name}.part"
