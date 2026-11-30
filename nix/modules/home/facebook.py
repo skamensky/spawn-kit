@@ -41,8 +41,11 @@ TRACKING = re.compile(r"^(__cft__|__tn__|__xts__|eid|ref|refid|fref|hc_ref|paipv
 EXTRACT = r"""
 () => {
   const main = document.querySelector('[role="main"]') || document.body;
+  // Posts carry aria-posinset (profiles have no feed role, and their role=article are comments);
+  // search results are the feed's children.
+  const posts = [...main.querySelectorAll('[aria-posinset]')];
   const feed = main.querySelector('[role="feed"]');
-  let items = feed ? [...feed.children] : [...main.querySelectorAll('[role="article"]')];
+  let items = posts.length ? posts : feed ? [...feed.children] : [...main.querySelectorAll('[role="article"]')];
   items = items.filter(el => !el.parentElement.closest('[role="article"]'));
   return items.map(el => {
     const links = [...el.querySelectorAll('a[href]')]
@@ -83,6 +86,40 @@ EXPAND = r"""
     if (t === 'See more' || t === 'ראה עוד' || t === 'עוד') { b.click(); n++; }
   }
   return n;
+}
+"""
+
+
+# The About card's sub-tabs (Intro, Personal details, Education, ...) are the tablist after the
+# profile's own (All, About, Reels, ...). Returns each sub-tab's name and link.
+ABOUT_TABS = r"""
+() => {
+  const lists = [...document.querySelectorAll('[role="main"] [role="tablist"]')];
+  // Only when the profile's About tab is the selected one: sparse profiles have no About card.
+  const nav = lists.findIndex(l => [...l.querySelectorAll('[role="tab"]')].some(t => t.innerText.trim() === 'About' && t.getAttribute('aria-selected') === 'true'));
+  const list = lists[nav + 1];
+  // The next list must be the About card's own; on a profile with an empty card it is the Friends card's.
+  if (nav < 0 || !list || !/^About\n/.test(list.parentElement.innerText.trim())) return [];
+  return [...list.querySelectorAll('[role="tab"]')].map(t => ({name: t.innerText.trim(), href: t.href || t.getAttribute('href')}));
+}
+"""
+
+# The text of the About card for the selected sub-tab: the nearest ancestor of the sub-tab list
+# that holds more than the tab names, without those names.
+ABOUT_CARD = r"""
+(names) => {
+  const lists = [...document.querySelectorAll('[role="main"] [role="tablist"]')];
+  const list = lists.find(l => [...l.querySelectorAll('[role="tab"]')].some(t => t.innerText.trim() === names[0]));
+  if (!list) return '';
+  const skip = new Set([...names, 'About']);
+  const read = el => el.innerText.replace(/\u034f/g, '').split('\n').map(l => l.trim()).filter(l => l && !skip.has(l));
+  let card = list, lines = [];
+  for (let i = 0; i < 6 && card.parentElement && !lines.length; i++) {
+    card = card.parentElement;
+    lines = read(card);
+  }
+  // Facebook repeats each field's label after its value ("Hometown / Rochester / Hometown").
+  return lines.filter((l, i) => !(i >= 2 && l === lines[i - 2])).join('\n');
 }
 """
 
@@ -215,26 +252,39 @@ def shape(raw):
             continue
         seen.add(href)
         links.append({"text": link["text"], "url": href})
-    titled = [link for link in links if link["text"]]
+    on_facebook = [link for link in links if urllib.parse.urlsplit(link["url"]).netloc.endswith("facebook.com")]
+    posts = [link for link in on_facebook if POST_URL.search(link["url"]) and "/stories/" not in link["url"]]
+    titled = [link for link in on_facebook if link["text"]]
+    # A post's URL is its permalink; otherwise the first named link (the avatar link has no text)
+    # is the result itself. The first line of the text is the name.
+    best = (posts or titled or on_facebook or links or [{"url": None}])[0]
     return {
-        # The first link is usually the avatar ("Profile photo of …"); the first line is the name.
         "title": raw["text"].split("\n", 1)[0],
-        "url": titled[0]["url"] if titled else (links[0]["url"] if links else None),
+        "url": best["url"],
         "text": raw["text"],
         "links": links,
         "image": raw["image"],
     }
 
 
+RESOLVE = """async () => {
+  // A post's timestamp link is href="#" or a bare "?__cft__…" query until the pointer is over
+  // it; the hover handler then writes the post's own URL. Synthetic events fire that handler
+  // without moving the mouse or scrolling, and hidden duplicates resolve too.
+  const links = [...document.querySelectorAll('[role="main"] a[href="#"], [role="main"] a[href^="?"]')];
+  for (const a of links) {
+    for (const type of ["pointerover", "mouseover", "mouseenter"]) a.dispatchEvent(new MouseEvent(type, {bubbles: true}));
+    a.dispatchEvent(new FocusEvent("focusin", {bubbles: true}));
+  }
+  if (links.length) await new Promise(r => setTimeout(r, 400));
+  return links.length;
+}"""
+
+POST_URL = re.compile(r"/posts/|/permalink|story_fbid=|/photo|/videos/|/reel/|/watch/|/events/\d")
+
+
 def permalinks(page):
-    # A post's timestamp link is href="#" until the mouse is over it; hovering fills in the
-    # post's own URL. Only links still unresolved are hovered, so each scroll costs little.
-    links = page.locator('[role="main"] a[href="#"]')
-    for i in range(min(links.count(), 40)):
-        try:
-            links.nth(i).hover(timeout=1500)
-        except Exception:
-            pass
+    page.evaluate(RESOLVE)
 
 
 def collect(page, limit, max_scrolls):
@@ -330,6 +380,41 @@ def cmd_page(args):
     emit({"url": final, "title": title, "text": text[: args.max_chars], "items": items})
 
 
+def about_url(url):
+    url = url if url.startswith("http") else urllib.parse.urljoin(HOME, url)
+    parts = urllib.parse.urlsplit(url)
+    if parts.path.rstrip("/") == "/profile.php":
+        query = dict(urllib.parse.parse_qsl(parts.query))
+        return f"{HOME}profile.php?{urllib.parse.urlencode({'id': query['id'], 'sk': 'about'})}"
+    return f"{HOME}{parts.path.strip('/').split('/')[0]}/about"
+
+
+def cmd_about(args):
+    with Browser() as b:
+        page = b.page(about_url(args.profile))
+        page.evaluate(EXPAND)
+        text = page.locator('[role="main"]').first.inner_text().replace("\u034f", "")
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        tabs = page.evaluate(ABOUT_TABS)
+        names = [tab["name"] for tab in tabs]
+        sections = {}
+        for tab in tabs:
+            try:
+                page.get_by_role("tab", name=tab["name"], exact=True).first.click(timeout=5000)
+            except Exception:
+                page.goto(tab["href"], wait_until="domcontentloaded")
+            page.wait_for_timeout(1500)
+            page.evaluate(EXPAND)
+            sections[tab["name"]] = page.evaluate(ABOUT_CARD, names)
+        final = page.url
+        page.close()
+    result = {"url": final, "name": lines[0] if lines else "", "sections": sections}
+    if not tabs:
+        # No About card (a sparse or locked profile): what the page shows instead.
+        result["text"] = "\n".join(lines)[:5000]
+    emit(result)
+
+
 def main():
     parser = argparse.ArgumentParser(prog="spawnkit-facebook", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -359,6 +444,10 @@ def main():
     page.add_argument("--max-scrolls", type=int, default=10)
     page.add_argument("--max-chars", type=int, default=20000, help="cap on the page text (default 20000)")
     page.set_defaults(func=cmd_page)
+
+    about = sub.add_parser("about", help="a profile's About details, section by section")
+    about.add_argument("profile", help="profile URL or path (YDKYDK, profile.php?id=...)")
+    about.set_defaults(func=cmd_about)
 
     args = parser.parse_args()
     try:
