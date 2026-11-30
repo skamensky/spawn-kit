@@ -252,7 +252,9 @@ def shape(raw):
             continue
         seen.add(href)
         links.append({"text": link["text"], "url": href})
-    on_facebook = [link for link in links if urllib.parse.urlsplit(link["url"]).netloc.endswith("facebook.com")]
+    # A link back to the search page is a result's text, not the result.
+    parts = [(link, urllib.parse.urlsplit(link["url"])) for link in links]
+    on_facebook = [link for link, url in parts if url.netloc.endswith("facebook.com") and not url.path.startswith("/search/")]
     posts = [link for link in on_facebook if POST_URL.search(link["url"]) and "/stories/" not in link["url"]]
     titled = [link for link in on_facebook if link["text"]]
     # A post's URL is its permalink; otherwise the first named link (the avatar link has no text)
@@ -287,18 +289,32 @@ def permalinks(page):
     page.evaluate(RESOLVE)
 
 
-def collect(page, limit, max_scrolls):
-    """Scroll the feed until it holds `limit` results or stops growing."""
+def folded(text):
+    """Text for loose matching: lower case, no Hebrew vowel points, quotes, geresh or hyphens."""
+    text = re.sub(r"[\u0591-\u05c7]", "", text.lower())
+    return " ".join(re.sub(r"[\"'\u05f3\u05f4\u2019\u201c\u201d\-\u2010-\u2014.,:;()]", " ", text).split())
+
+
+def requiring(terms):
+    """A filter keeping results whose text holds every term; Facebook's own search matches any word."""
+    wanted = [folded(t) for t in terms or [] if folded(t)]
+    return lambda result: all(t in folded(result["text"]) for t in wanted)
+
+
+def collect(page, limit, max_scrolls, keep=lambda result: True):
+    """Scroll the feed until it holds `limit` kept results or stops growing."""
     results = []
-    stalled = 0
+    stalled = seen = 0
     for _ in range(max_scrolls + 1):
         page.evaluate(EXPAND)
         permalinks(page)
         page.wait_for_timeout(500)
-        current = [shape(r) for r in page.evaluate(EXTRACT)]
+        shown = [shape(r) for r in page.evaluate(EXTRACT)]
+        current = [r for r in shown if keep(r)]
         if len(current) >= limit:
             return current[:limit]
-        stalled = stalled + 1 if len(current) <= len(results) else 0
+        stalled = stalled + 1 if len(shown) <= seen else 0
+        seen = len(shown)
         results = current
         if stalled >= 3:
             break
@@ -361,10 +377,11 @@ def cmd_search(args):
     url = f"https://www.facebook.com/search/{args.type}/?q={urllib.parse.quote(args.query)}"
     with Browser() as b:
         page = b.page(url)
-        results = collect(page, args.limit, args.max_scrolls)
+        results = collect(page, args.limit, args.max_scrolls, requiring(args.require))
         final = page.url
         page.close()
-    emit({"query": args.query, "type": args.type, "url": final, "count": len(results), "results": results})
+    emit({"query": args.query, "type": args.type, "require": args.require or [], "url": final,
+          "count": len(results), "results": results})
 
 
 def cmd_page(args):
@@ -436,6 +453,9 @@ def main():
     search.add_argument("--type", choices=SEARCH_TYPES, default="top")
     search.add_argument("--limit", type=int, default=20)
     search.add_argument("--max-scrolls", type=int, default=15)
+    search.add_argument("--require", action="append", metavar="TEXT",
+                        help="keep only results whose text contains TEXT (repeatable; all must match; "
+                             "ignores case, Hebrew vowel points, quotes and hyphens)")
     search.set_defaults(func=cmd_search)
 
     page = sub.add_parser("page", help="read a Facebook page: profile, group, post, event or any URL")
