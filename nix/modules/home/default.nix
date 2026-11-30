@@ -20,6 +20,7 @@
     ./assistants.nix
     ./claude-sessions.nix
     ./desktop.nix
+    ./clipboard-sync.nix
     ./disk-usage.nix
     ./events.nix
     ./plasma.nix

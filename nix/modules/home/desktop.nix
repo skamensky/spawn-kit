@@ -54,6 +54,23 @@ let
       if (image.length) copy("image/png", image)
     }
   '';
+  # Sends each text copy to the phone (spawnkit-clipboard push), whether another app copied it or it
+  # was picked from CopyQ's history. Skipped: what came from the phone (its marker), password
+  # managers' secrets, items CopyQ hides, and image-only copies.
+  copyqShareWithPhone = pkgs.writeText "copyq-share-with-phone.js" ''
+    function spawnkitSendToPhone() {
+      if (dataFormats().indexOf('application/x-spawnkit-from-phone') >= 0) return
+      if (str(data('x-kde-passwordManagerHint')) === 'secret') return
+      if (str(data('application/x-copyq-hidden')) === '1') return
+      var text = data('text/plain')
+      if (!text.length) return
+      execute('${config.home.profileDirectory}/bin/spawnkit-clipboard', 'push', null, text)
+    }
+    var spawnkitPhoneClipboardChanged = onClipboardChanged
+    onClipboardChanged = function() { spawnkitPhoneClipboardChanged(); spawnkitSendToPhone() }
+    var spawnkitPhoneOwnClipboardChanged = onOwnClipboardChanged
+    onOwnClipboardChanged = function() { spawnkitPhoneOwnClipboardChanged(); spawnkitSendToPhone() }
+  '';
   # Enter on several selected items. CopyQ merges only their text, so selected screenshots left
   # the clipboard empty; one clipboard holds one image, so the images go out as a list of files
   # (as a file manager copies them), which browsers and Electron apps paste as one attachment each.
@@ -141,6 +158,9 @@ let
     }
     var spawnkit = [
       {name: 'Keep copied images after their app exits', isScript: true, cmd: read('${copyqKeepImages}')},
+      ${lib.optionalString config.personal.desktop.clipboardSync ''
+        {name: 'Share the clipboard with the phone', isScript: true, cmd: read('${copyqShareWithPhone}')},
+      ''}
       {
         name: 'Paste selected items together',
         inMenu: true,
