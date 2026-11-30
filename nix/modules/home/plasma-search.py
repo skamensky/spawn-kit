@@ -2,7 +2,10 @@
 
 serve                   run the tech.shmuel.apps KRunner D-Bus runner
 query TEXT              print the ranked matches for TEXT as JSON
-launch APP [--query Q]  launch APP (a desktop file id) and, with Q, learn that Q led to it
+launch APP [--query Q] [--new-window]
+                        bring up APP (a desktop file id): its topmost open window, or, when it has
+                        none or with --new-window, a new start; with Q, learn that Q led to it.
+                        Prints {"app": APP, "action": "focused" | "launched"}
 history                 print the learned launches as JSON
 properties [--executable] TARGET
                         open the Properties dialog of TARGET (a path or file: URL) or, with
@@ -33,6 +36,36 @@ STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "
 PREFERENCES = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "spawnkit/search.json"
 LIMIT = 12
 HALF_LIFE_DAYS = 14
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "spawnkit-search"
+FOCUS_PATH = "/focus"
+FOCUS_TIMEOUT = 0.5
+NEW_WINDOW = "new-window"
+# Desktop actions that open another window, for "Open a new window" (Ptyxis's Activate only
+# presents the window it has).
+NEW_WINDOW_ACTIONS = ("new-window", "new-empty-window")
+# Brings forward the topmost window whose desktop file name or class is one of the app's names
+# (minimized or on another desktop included), then reports back whether there was one.
+FOCUS_SCRIPT = """
+(function () {
+    const p = PARAMS;
+    function mine(w) {
+        return w.normalWindow && !w.skipTaskbar
+            && (p.names.indexOf((w.desktopFileName || "").toLowerCase()) >= 0
+                || p.names.indexOf((w.resourceClass || "").toLowerCase()) >= 0);
+    }
+    const order = workspace.stackingOrder;
+    let found = null;
+    for (let i = order.length - 1; i >= 0 && !found; i--)
+        if (mine(order[i])) found = order[i];
+    if (found) {
+        if (found.minimized) found.minimized = false;
+        if (found.desktops.length && found.desktops.indexOf(workspace.currentDesktop) < 0)
+            workspace.currentDesktop = found.desktops[0];
+        workspace.activeWindow = found;
+    }
+    callDBus(p.service, p.path, "tech.shmuel.apps.Focus", "Done", p.token, found !== null);
+})();
+"""
 
 
 def data_dirs():
@@ -60,14 +93,17 @@ class App:
         self.name_words = words(self.name)
         self.initials = "".join(w[0] for w in self.name_words)
         self.extra_words = words(" ".join([self.generic, self.command, *self.keywords]))
+        # How its windows identify themselves: Wayland app ids follow the desktop file name,
+        # X11 classes follow StartupWMClass.
+        self.window_names = sorted({n.lower() for n in (app_id.removesuffix(".desktop"), entry.get("StartupWMClass", "")) if n})
 
 
-def read_entry(path):
+def read_entry(path, section="Desktop Entry"):
     parser = configparser.RawConfigParser(strict=False, interpolation=None)
     parser.optionxform = str
     try:
         parser.read(path, encoding="utf-8")
-        return dict(parser["Desktop Entry"])
+        return dict(parser[section])
     except (configparser.Error, KeyError, UnicodeDecodeError, OSError):
         return None
 
@@ -238,30 +274,186 @@ def search(catalog, history, text):
     return results[:LIMIT]
 
 
-def session_environment():
-    """The user manager's current environment. The service starts at boot, before the login
-    session imports its PATH, so its own environment lacks the Nix profile and launchers that
-    name a bare program (Exec=kate) failed with "Could not find the program"."""
-    result = subprocess.run(["systemctl", "--user", "show-environment", "--output=json"],
-                            capture_output=True, text=True, check=False)
-    return json.loads(result.stdout) if result.returncode == 0 else None
+class Launcher:
+    """Brings up an application: its open window when it has one, otherwise a new start.
+
+    Starting does not go through kioclient, which spends about a second starting KIO before the
+    application even begins: a D-Bus activatable application gets Activate, any other runs its
+    Exec line in a scope of its own, as KIO would put it."""
+
+    def __init__(self, bus):
+        from dbus_next.service import ServiceInterface, method
+
+        self.bus = bus
+        self.pending = {}
+        self.count = 0
+        launcher = self
+
+        class Reply(ServiceInterface):
+            def __init__(self):
+                super().__init__("tech.shmuel.apps.Focus")
+
+            @method()
+            def Done(self, token: "s", found: "b"):
+                future = launcher.pending.get(token)
+                if future and not future.done():
+                    future.set_result(found)
+
+        bus.export(FOCUS_PATH, Reply())
+
+    async def call(self, destination, path, interface, member, signature="", body=()):
+        from dbus_next import Message, MessageType
+        from dbus_next.errors import DBusError
+
+        reply = await self.bus.call(Message(destination=destination, path=path, interface=interface,
+                                            member=member, signature=signature, body=list(body)))
+        if reply.message_type == MessageType.ERROR:
+            raise DBusError(reply.error_name, reply.body[0] if reply.body else "")
+        return reply.body
+
+    async def open(self, app, new_window=False):
+        """"focused" when an open window of APP came forward, else "launched"."""
+        if not new_window and await self.focus(app):
+            return "focused"
+        entry = read_entry(app.path) or {}
+        declared = set(filter(None, entry.get("Actions", "").split(";")))
+        action = next((a for a in NEW_WINDOW_ACTIONS if a in declared), None) if new_window else None
+        await self.start(app, entry, action)
+        return "launched"
+
+    async def focus(self, app):
+        """Raise and activate APP's topmost window through a one-shot KWin script."""
+        import asyncio
+
+        from dbus_next.errors import DBusError
+
+        self.count += 1
+        token = f"{os.getpid()}-{self.count}"
+        name = f"spawnkit-focus-{token}"
+        script = RUNTIME / f"{name}.js"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text(FOCUS_SCRIPT.replace("PARAMS", json.dumps({
+            "names": app.window_names, "service": self.bus.unique_name, "path": FOCUS_PATH, "token": token})))
+        future = asyncio.get_running_loop().create_future()
+        self.pending[token] = future
+        try:
+            await self.call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", [str(script), name])
+            # KWin 6.6 ignores Script.run on a script loaded over D-Bus; start runs every loaded one.
+            await self.call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "start")
+            return await asyncio.wait_for(future, FOCUS_TIMEOUT)
+        except (asyncio.TimeoutError, DBusError) as err:
+            print(f"focusing {app.id} failed ({err!r}); starting it", file=sys.stderr, flush=True)
+            return False
+        finally:
+            self.pending.pop(token, None)
+            try:
+                await self.call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", [name])
+            except DBusError:
+                pass
+            script.unlink(missing_ok=True)
+
+    async def start(self, app, entry, action=None):
+        """Start APP, or run its desktop ACTION."""
+        from dbus_next.errors import DBusError
+
+        if entry.get("Terminal", "").lower() == "true":
+            # kioclient knows which terminal to run it in.
+            subprocess.Popen(["kioclient", "exec", str(app.path)], start_new_session=True,
+                             env=await self.environment(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        if entry.get("DBusActivatable", "").lower() == "true":
+            stem = app.id.removesuffix(".desktop")
+            path = "/" + stem.replace(".", "/").replace("-", "_")
+            try:
+                # The bus starts the application if it is not running.
+                if action:
+                    await self.call(stem, path, "org.freedesktop.Application", "ActivateAction",
+                                    "sava{sv}", [action, [], {}])
+                else:
+                    await self.call(stem, path, "org.freedesktop.Application", "Activate", "a{sv}", [{}])
+                return
+            except DBusError as err:
+                print(f"activating {stem} failed ({err!r}); running its Exec line", file=sys.stderr, flush=True)
+        argv = exec_argv((read_entry(app.path, f"Desktop Action {action}") or {}) if action else entry, app)
+        if not argv:
+            print(f"{app.id} names no program", file=sys.stderr, flush=True)
+            return
+        env = await self.environment()
+        cwd = entry.get("Path") or env.get("HOME") or str(Path.home())
+        try:
+            process = subprocess.Popen(argv, cwd=cwd, env=env, start_new_session=True,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as err:
+            print(f"starting {app.id} failed: {err}", file=sys.stderr, flush=True)
+            return
+        # Out of this service's cgroup, so restarting the service never ends the application.
+        from dbus_next import Variant
+
+        unit = "app-spawnkit-" + re.sub(r"[^A-Za-z0-9_.:]", "_", app.id.removesuffix(".desktop")) + f"-{process.pid}.scope"
+        try:
+            await self.call("org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+                            "org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))",
+                            [unit, "fail", [["PIDs", Variant("au", [process.pid])],
+                                            ["Description", Variant("s", app.name)],
+                                            ["CollectMode", Variant("s", "inactive-or-failed")]], []])
+        except DBusError as err:
+            print(f"no scope for {app.id}: {err!r}", file=sys.stderr, flush=True)
+
+    async def environment(self):
+        """The user manager's current environment. The service starts at boot, before the login
+        session imports its PATH, so its own environment lacks the Nix profile and launchers that
+        name a bare program (Exec=kate) failed with "Could not find the program"."""
+        from dbus_next.errors import DBusError
+
+        try:
+            (value,) = await self.call("org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+                                       "org.freedesktop.DBus.Properties", "Get", "ss",
+                                       ["org.freedesktop.systemd1.Manager", "Environment"])
+            return dict(item.split("=", 1) for item in value.value if "=" in item)
+        except DBusError:
+            return dict(os.environ)
+
+    async def record(self, app_id):
+        """Plasma's recent and frequent lists read this usage database."""
+        from dbus_next.errors import DBusError
+
+        try:
+            await self.call("org.kde.ActivityManager", "/ActivityManager/Resources",
+                            "org.kde.ActivityManager.Resources", "RegisterResourceEvent", "susu",
+                            ["org.kde.krunner", 0, f"applications:{app_id}", 0])
+        except DBusError:
+            pass
 
 
-def launch(app_id, query, history, catalog):
+def exec_argv(entry, app):
+    """The Exec line as a command, its field codes expanded or dropped as for a launch without files."""
+    try:
+        words = shlex.split(entry.get("Exec", ""))
+    except ValueError:
+        return []
+    argv = []
+    for word in words:
+        if word == "%i":
+            if entry.get("Icon"):
+                argv += ["--icon", entry["Icon"]]
+            continue
+        if word in ("%f", "%F", "%u", "%U", "%d", "%D", "%n", "%N", "%v", "%m"):
+            continue
+        word = re.sub(r"%[fFuUdDnNvm]", "", word.replace("%c", app.name).replace("%k", str(app.path)))
+        argv.append(word.replace("%%", "%"))
+    return argv
+
+
+async def open_app(launcher, history, catalog, app_id, query, new_window=False):
     app = catalog.current().get(app_id)
     if app is None:
-        return
-    # kioclient starts D-Bus-activated apps (Ptyxis, most GNOME apps); `kstart --application`
-    # waits forever on them without starting anything.
-    subprocess.Popen(["kioclient", "exec", str(app.path)], start_new_session=True,
-                     env=session_environment(),
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    # Plasma's recent and frequent lists read this usage database.
-    subprocess.run(["qdbus6", "org.kde.ActivityManager", "/ActivityManager/Resources",
-                    "org.kde.ActivityManager.Resources.RegisterResourceEvent",
-                    "org.kde.krunner", "0", f"applications:{app_id}", "0"],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        return None
+    started = time.monotonic()
+    action = await launcher.open(app, new_window)
+    print(f"{action} {app_id} in {(time.monotonic() - started) * 1000:.0f} ms", flush=True)
     history.learn(" ".join(query.lower().split()), app_id)
+    await launcher.record(app_id)
+    return action
 
 
 def local_path(target):
@@ -304,15 +496,18 @@ def serve():
     from dbus_next.service import ServiceInterface, method
 
     catalog, history = Catalog(), History()
+    tasks = set()
 
     class Runner(ServiceInterface):
-        def __init__(self):
+        def __init__(self, launcher):
             super().__init__("org.kde.krunner1")
+            self.launcher = launcher
             self.query = ""
 
         @method()
         def Actions(self) -> "a(sss)":
-            return []
+            # Enter on a result brings up the app's open window; this starts another instance.
+            return [[NEW_WINDOW, "Open a new window", "window-new"]]
 
         @method()
         def Match(self, query: "s") -> "a(sssida{sv})":
@@ -330,15 +525,36 @@ def serve():
 
         @method()
         def Run(self, match_id: "s", action_id: "s"):
-            launch(match_id, self.query, history, catalog)
+            # Answer at once: the menu waits on this call, and the launch happens meanwhile.
+            task = asyncio.get_running_loop().create_task(
+                open_app(self.launcher, history, catalog, match_id, self.query, action_id == NEW_WINDOW))
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
 
     async def main():
         bus = await MessageBus(bus_type=BusType.SESSION).connect()
-        bus.export(PATH, Runner())
+        bus.export(PATH, Runner(Launcher(bus)))
         await bus.request_name(NAME)
         await bus.wait_for_disconnect()
 
     asyncio.run(main())
+
+
+def launch_once(app_id, query, new_window):
+    import asyncio
+
+    from dbus_next.aio import MessageBus
+
+    async def run():
+        bus = await MessageBus().connect()
+        action = await open_app(Launcher(bus), History(), Catalog(), app_id, query, new_window)
+        bus.disconnect()
+        return action
+
+    action = asyncio.run(run())
+    if action is None:
+        sys.exit(f"{app_id} is not a visible application")
+    print(json.dumps({"app": app_id, "action": action}))
 
 
 def main(argv):
@@ -350,8 +566,16 @@ def main(argv):
             {"id": app.id, "name": app.name, "score": round(score, 1), "learned": round(learned, 2)}
             for score, learned, app in search(Catalog(), history, argv[1])
         ], indent=1))
-    elif len(argv) in (2, 4) and argv[0] == "launch" and (len(argv) == 2 or argv[2] == "--query"):
-        launch(argv[1], argv[3] if len(argv) == 4 else "", History(), Catalog())
+    elif len(argv) >= 2 and argv[0] == "launch":
+        rest, query, new_window = argv[2:], "", False
+        if "--new-window" in rest:
+            rest.remove("--new-window")
+            new_window = True
+        if rest[:1] == ["--query"] and len(rest) == 2:
+            query, rest = rest[1], []
+        if rest:
+            sys.exit(__doc__)
+        launch_once(argv[1], query, new_window)
     elif argv == ["history"]:
         print(json.dumps(History().data, indent=1, sort_keys=True))
     elif len(argv) == 2 and argv[0] == "properties":

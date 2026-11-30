@@ -790,9 +790,18 @@ GNOME stays installed, so the session is chosen at login and the trial is revers
   prefix, word prefix, initials, letters from a word start, substring, then
   keywords and command), prefers shorter names on ties, and learns: apps launched
   after typing a query, or one it extends or shortens, rank higher, and frequent
-  recent launches a little. Launches go through `kstart` and are recorded with the
-  activity manager, which keeps the recent list current. `spawnkit-search query
-  TEXT` prints the ranking as JSON, `launch` and `history` the rest; learning lives
+  recent launches a little. Choosing an app that already has a window brings its
+  topmost window forward (un-minimized, on its desktop) through a one-shot KWin
+  script instead of starting it again, so Kate opens no new note; the result's
+  "Open a new window" action starts another (the entry's `new-window` desktop
+  action where it has one). A start skips KIO, which cost about a second: a
+  D-Bus-activatable app gets `Activate` (2026-11-30: a Ptyxis window 60 to 210 ms
+  after Enter, from 1.2 s through `kioclient`), any other runs its `Exec` line in
+  an `app-spawnkit-*.scope`, and only `Terminal=true` entries still go through
+  `kioclient`. Each pick is recorded with the activity manager, which keeps the
+  recent list current. `spawnkit-search query TEXT` prints the ranking as JSON,
+  `launch APP [--query Q] [--new-window]` does what Enter does and prints whether
+  it focused or launched, and `history` the rest; learning lives
   in `~/.local/state/spawnkit/search.json`. Right-clicking an application, file or
   folder in the menu offers Properties, and an application also Executable
   Properties, the real file its `Exec` line runs; `spawnkit-search properties
