@@ -16,9 +16,9 @@ def main():
         check=True,capture_output=True)
     state=secrets.token_urlsafe(32)
     manifest={'name':'Skyline home CI VM provisioner',
-              'url':'https://github.com/skamensky/spawnkit',
+              'url':'https://github.com/skamensky/spawn-kit',
               'redirect_url':'http://127.0.0.1:8739/callback',
-              'public':False,'hook_attributes':{'active':False,'url':'https://github.com/skamensky/spawnkit'},
+              'public':False,'hook_attributes':{'active':False,'url':'https://github.com/skamensky/spawn-kit'},
               'default_permissions':{'administration':'write','actions':'read'},'default_events':[]}
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*_):

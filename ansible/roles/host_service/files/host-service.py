@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-REPOSITORY = "https://github.com/skamensky/spawnkit"
+REPOSITORY = "https://github.com/skamensky/spawn-kit"
 STATE = Path("/var/lib/spawnkit/host-service")
 CHECKOUT = STATE / "spawnkit"
 NIX = "/nix/var/nix/profiles/default/bin/nix"

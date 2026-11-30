@@ -7,7 +7,7 @@
     "shmutils"
     "pgmeta"
     "photo-search"
-    "formql"
+    "form-ql"
     "supa-crm"
   ];
   personal.tools.googleAutomation = true;

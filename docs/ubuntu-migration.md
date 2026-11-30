@@ -12,7 +12,7 @@ Move everything that matters from **WSL Ubuntu** (a 313 GB `ext4.vhdx` on C:) an
 ### Canonical guide and private migration bundle
 
 The maintained guide is `docs/ubuntu-migration.md` in
-`~/repos/skamensky/spawnkit`. This Git repository owns reusable
+`~/repos/skamensky/spawn-kit`. This Git repository owns reusable
 configuration and the migration procedure. The separate bundle below holds
 private inventories, migration scripts, exports, checkpoints and execution logs;
 those must not be committed. Offline copies of this guide travel in the bundle,
@@ -83,7 +83,7 @@ From `inventory/repos-status.txt`. "NO-REMOTE" means this laptop holds the only 
 | `skamensky/arnona-bot` | 1 unpushed + 9 dirty, no remote | commit + same |
 | `image-training` (5.1 G), `sleep-tracker` (2.5 G), `learn-ml`, `web-terminal-experiment`, `tarflix`, `flight-data`, `automate-takeout` | dirty, no remote | ask: private repo, or rely on the rsync in Phase C |
 | `SkylineCapital/supa-crm` + worktrees | **31 unpushed commits, 10 stashes**, `supa-crm-lead-preprocessing` dirty (3) | push branches; turn stashes into branches (`git stash branch`) after asking |
-| `region-corteza` (98 dirty, 1 unpushed), `formql` (37), `polymarket-arbitrage` (41, 1 unpushed), `family-desk` (6, 8 unpushed), `google-automation`, `my-supa`, `postgres-formula-compiler` (1 stash), `safe-phone`, `shmutils`, `personal-agent-customizations`, `pgmeta` | dirty / unpushed | commit + push where Shmuel agrees |
+| `region-corteza` (98 dirty, 1 unpushed), `form-ql` (37), `polymarket-arbitrage` (41, 1 unpushed), `family-desk` (6, 8 unpushed), `google-automation`, `my-supa`, `postgres-formula-compiler` (1 stash), `safe-phone`, `shmutils`, `personal-agent-customizations`, `pgmeta` | dirty / unpushed | commit + push where Shmuel agrees |
 
 Pushing is a safety net. Phase C still rsyncs **all of `~/repos`**, because large repos carry git-ignored data, `.env` files and models.
 
@@ -144,7 +144,7 @@ cd ~/repos; for g in $(find . -maxdepth 3 -name .git -prune | sed 's|/.git$||');
 ### A6. Refresh the bundle in Windows Downloads
 First export the current canonical guide, then sync the private bundle:
 ```bash
-cp ~/repos/skamensky/spawnkit/docs/ubuntu-migration.md ~/tmp/ubuntu-migration/docs/migration-plan.md
+cp ~/repos/skamensky/spawn-kit/docs/ubuntu-migration.md ~/tmp/ubuntu-migration/docs/migration-plan.md
 rsync -a ~/tmp/ubuntu-migration/ /mnt/c/Users/shmuel/Downloads/ubuntu-migration/
 ```
 
@@ -375,8 +375,8 @@ The approved target is **Ubuntu + Nix/Home Manager**, with **mise owning develop
 Python/Node versions and uv owning Python environments/dependencies**. Do not replay
 the old APT inventory or reinstall these tools through npm/pip/APT in parallel.
 
-The infrastructure repository is `git@github.com:skamensky/spawnkit.git`, checked
-out at `~/repos/skamensky/spawnkit`. It has one shared flake.lock, reusable modules,
+The infrastructure repository is `git@github.com:skamensky/spawn-kit.git`, checked
+out at `~/repos/skamensky/spawn-kit`. It has one shared flake.lock, reusable modules,
 WSL/native laptop profiles, an agent-VM profile and a minimal unknown-host default.
 This guide is the complete migration reference. The repository README maps the
 subsystems; `nix/README.md` contains Home Manager setup details.

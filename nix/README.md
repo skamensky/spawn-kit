@@ -15,8 +15,8 @@ Nix installation and initial GitHub authentication are host bootstrap steps.
 
 ```bash
 mkdir -p ~/repos/skamensky
-git clone git@github.com:skamensky/spawnkit.git ~/repos/skamensky/spawnkit
-cd ~/repos/skamensky/spawnkit
+git clone git@github.com:skamensky/spawn-kit.git ~/repos/skamensky/spawn-kit
+cd ~/repos/skamensky/spawn-kit
 nix --extra-experimental-features 'nix-command flakes' run .#home-config -- select
 nix --extra-experimental-features 'nix-command flakes' run .#home-config -- check
 nix --extra-experimental-features 'nix-command flakes' run .#home-config -- build

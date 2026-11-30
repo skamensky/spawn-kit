@@ -73,5 +73,5 @@
         group: root
         mode: '0644'
         content: |
-          {{ {'profile': spawnkit_profile, 'repository': 'https://github.com/skamensky/spawnkit', 'revision': spawnkit_revision} | to_nice_json }}
+          {{ {'profile': spawnkit_profile, 'repository': 'https://github.com/skamensky/spawn-kit', 'revision': spawnkit_revision} | to_nice_json }}
       when: not ansible_check_mode

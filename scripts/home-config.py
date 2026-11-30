@@ -21,7 +21,7 @@ def default_repo():
     for directory in (Path.cwd(), *Path.cwd().parents):
         if (directory / "flake.nix").is_file() and (directory / "hosts/registry.json").is_file():
             return directory
-    return Path.home() / "repos/skamensky/spawnkit"
+    return Path.home() / "repos/skamensky/spawn-kit"
 
 
 def environment():

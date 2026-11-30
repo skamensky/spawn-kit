@@ -53,9 +53,9 @@
     "branch": "main",
     "revision": "b4c8ab2cf2c5410f2aa5bd2f6cc707300a8f9433"
   },
-  "formql": {
-    "path": "skamensky/formql",
-    "url": "git@github.com:skamensky/formql.git",
+  "form-ql": {
+    "path": "skamensky/form-ql",
+    "url": "git@github.com:skamensky/form-ql.git",
     "branch": "main",
     "revision": "ecde2e9c4a53b2f9abd9c038ea1371ec0736caf0"
   },

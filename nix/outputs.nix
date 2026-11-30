@@ -91,7 +91,7 @@ in
         "emSign Root CS CA - G3"
       ];
       environment.etc."spawnkit/enabled".text = builtins.toJSON {
-        repository = "https://github.com/skamensky/spawnkit";
+        repository = "https://github.com/skamensky/spawn-kit";
         profile = selectProfile config.networking.hostName "nixos";
       };
       # Same cache Ansible configures on Ubuntu for the llm-agents flake input.

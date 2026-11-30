@@ -83,7 +83,7 @@ in
   options.personal.claudeSessions.projects = lib.mkOption {
     type = lib.types.attrsOf lib.types.str;
     default = {
-      spawnkit = "skamensky/spawnkit";
+      spawn-kit = "skamensky/spawn-kit";
       supa-crm = "SkylineCapital/supa-crm";
     };
     description = "Projects (name to path under ~/repos) that get background Claude sessions at login.";

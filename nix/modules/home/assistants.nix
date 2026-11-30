@@ -7,7 +7,7 @@
 let
   repo = "${config.home.homeDirectory}/repos/skamensky/personal-agent-customizations";
   link = path: config.lib.file.mkOutOfStoreSymlink "${repo}/${path}";
-  spawnkit = "${config.home.homeDirectory}/repos/skamensky/spawnkit";
+  spawnkit = "${config.home.homeDirectory}/repos/skamensky/spawn-kit";
   # Claude Code in the Spawnkit checkout in agent mode, in a new tmux window of the first
   # existing tmux session (or a new "spawnkit" session), then shows that window: inside tmux
   # by switching to it, elsewhere by attaching this terminal. The brief is the personal

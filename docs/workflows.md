@@ -24,8 +24,8 @@ Those are bootstrap prerequisites. Spawnkit does not install Ubuntu, provision a
 cloud VM or recover your data from Git. On the existing laptop, preserve and copy
 the data described in the migration guide before adopting its dotfiles.
 
-Clone `git@github.com:skamensky/spawnkit.git` into
-`~/repos/skamensky/spawnkit`. From that checkout, before RTK is available:
+Clone `git@github.com:skamensky/spawn-kit.git` into
+`~/repos/skamensky/spawn-kit`. From that checkout, before RTK is available:
 
 ```bash
 nix --extra-experimental-features 'nix-command flakes' run .#home-config -- select
