@@ -11,6 +11,12 @@ makes too, and some copies twice, so push skips text serve just received and
 text it queued a moment ago (by hash; CopyQ's monitor never sees custom formats,
 so a marker cannot do this). status prints the daemon's state
 as JSON. No Tailscale: everything goes over HTTPS to Supabase.
+
+Every copy that passes through, from either device, is also kept for good in
+app.clipboard_history, with the pictures the phone copied. history lists or
+searches it as JSON and copy puts one of its entries back on the clipboard. Both
+ask serve over its socket, which already holds a session, and sign in themselves
+when it is not running.
 """
 import argparse
 import hashlib
@@ -23,6 +29,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -92,9 +99,10 @@ class Session:
         return self.access
 
 
-def rest(session, path, body):
+def rest(session, path, body=None):
+    """Posts body to the app schema, or reads path when there is no body."""
     request = urllib.request.Request(
-        f"{URL}/rest/v1/{path}", json.dumps(body).encode(),
+        f"{URL}/rest/v1/{path}", None if body is None else json.dumps(body).encode(),
         {
             "apikey": KEY,
             "Authorization": f"Bearer {session.token()}",
@@ -106,6 +114,86 @@ def rest(session, path, body):
     )
     with urllib.request.urlopen(request, timeout=30) as response:
         return response.read().decode()
+
+
+FIELDS = "clip_id,origin,kind,content,image_path,mime,source_app,copied_at"
+ID = "0123456789abcdef-"
+
+
+def quote(value):
+    return urllib.parse.quote(value, safe="")
+
+
+def history_path(query, limit, origin, before):
+    """The request for the newest copies, optionally those holding query, from one device, or older than a time."""
+    path = f"clipboard_history?select={FIELDS}&order=copied_at.desc,id.desc&limit={max(1, min(int(limit), 1000))}"
+    if query:
+        # The user's own % and _ are literal; * is theirs to mean anything.
+        literal = "".join("\\" + c if c in "\\%_" else c for c in query)
+        path += "&content=ilike." + quote("*" + literal + "*")
+    if origin:
+        path += "&origin=eq." + quote(origin)
+    if before:
+        path += "&copied_at=lt." + quote(before)
+    return path
+
+
+def history(session, query=None, limit=50, origin=None, before=None):
+    return json.loads(rest(session, history_path(query, limit, origin, before)))
+
+
+def entry(session, clip_id):
+    """One copy by its id, with a picture's bytes fetched from storage. None when there is no such copy."""
+    if not clip_id or any(c not in ID for c in clip_id.lower()):
+        return None
+    rows = json.loads(rest(session, f"clipboard_history?select={FIELDS}&clip_id=eq.{clip_id.lower()}&limit=1"))
+    if not rows:
+        return None
+    row = rows[0]
+    if row["kind"] == "image":
+        request = urllib.request.Request(
+            f"{URL}/storage/v1/object/authenticated/keyboard-media/" + urllib.parse.quote(row["image_path"]),
+            headers={"apikey": KEY, "Authorization": f"Bearer {session.token()}"},
+        )
+        with urllib.request.urlopen(request, timeout=60) as response:
+            row["bytes"] = response.read()
+    return row
+
+
+def to_clipboard(row):
+    """Hands a copy to CopyQ: a picture as its own type, anything else as text."""
+    if row["kind"] == "image":
+        command, data = ["copyq", "copy", row.get("mime") or "image/png", "-"], row["bytes"]
+    else:
+        command, data = ["copyq", "copy", "-"], row["content"].encode()
+    subprocess.run(command, input=data, stdout=subprocess.DEVNULL, check=True)
+
+
+def answer(session, request):
+    """What history and copy ask for, whoever holds the session."""
+    if request["op"] == "history":
+        return {"clips": history(session, request.get("query"), request.get("limit", 50), request.get("origin"), request.get("before"))}
+    if request["op"] == "copy":
+        row = entry(session, request["clip_id"])
+        if row is None:
+            return {"copied": False}
+        to_clipboard(row)
+        return {"copied": True, "kind": row["kind"]}
+    raise ValueError("unknown request")
+
+
+def ask(request):
+    """serve's answer to request, or None when serve is not running."""
+    try:
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(90)
+            client.connect(str(SOCKET))
+            client.sendall(json.dumps(request).encode() + b"\n")
+            with client.makefile("rb") as file:
+                line = file.readline()
+    except OSError:
+        return None
+    return json.loads(line) if line else None
 
 
 def digest(text):
@@ -180,10 +268,23 @@ class Daemon:
                 path.unlink()
                 self.save(sent_at=time.time())
 
-    async def poke(self, reader, writer):
-        await reader.read(16)
+    async def request(self, reader, writer):
+        """One JSON line in, one out: flush from push, or what history and copy ask for."""
+        try:
+            request = json.loads(await reader.readline())
+            if request.get("op") == "flush":
+                asyncio.create_task(self.flush())
+                reply = {}
+            else:
+                reply = await asyncio.to_thread(answer, self.session, request)
+        except (ValueError, KeyError, TypeError, OSError, urllib.error.URLError, subprocess.CalledProcessError) as error:
+            reply = {"error": type(error).__name__}
+        try:
+            writer.write(json.dumps(reply).encode() + b"\n")
+            await writer.drain()
+        except OSError:
+            pass
         writer.close()
-        asyncio.create_task(self.flush())
 
     async def realtime(self):
         backoff = 2
@@ -255,7 +356,7 @@ async def serve(_args):
     daemon = Daemon()
     daemon.save(state="connecting")
     SOCKET.unlink(missing_ok=True)
-    server = await asyncio.start_unix_server(daemon.poke, path=str(SOCKET))
+    server = await asyncio.start_unix_server(daemon.request, path=str(SOCKET), limit=1 << 16)
     os.chmod(SOCKET, 0o600)
     async with server:
         await asyncio.gather(daemon.realtime(), daemon.retry_outbox())
@@ -283,10 +384,36 @@ def push(_args):
         with socket.socket(socket.AF_UNIX) as client:
             client.settimeout(1)
             client.connect(str(SOCKET))
-            client.sendall(b"flush")
+            client.sendall(b'{"op": "flush"}\n')
     except OSError:
         pass  # serve is not running; it sends the outbox when it starts.
     print(json.dumps({"queued": True}))
+
+
+def asked(request):
+    """The answer from serve, or from a session of this command's own when serve is not running."""
+    reply = ask(request)
+    if reply is None:
+        try:
+            reply = answer(Session(), request)
+        except (OSError, urllib.error.URLError, subprocess.CalledProcessError) as error:
+            reply = {"error": type(error).__name__}
+    if "error" in reply:
+        print(json.dumps(reply))
+        sys.exit(1)
+    return reply
+
+
+def show_history(args):
+    request = {"op": "history", "query": args.query, "limit": args.limit, "origin": args.origin, "before": args.before}
+    print(json.dumps(asked(request)["clips"], ensure_ascii=False))
+
+
+def copy(args):
+    reply = asked({"op": "copy", "clip_id": args.clip_id})
+    print(json.dumps(reply))
+    if not reply["copied"]:
+        sys.exit(1)
 
 
 def status(_args):
@@ -307,6 +434,15 @@ def main():
     commands.add_parser("serve", help="hold the Realtime connection and feed CopyQ").set_defaults(run=lambda a: asyncio.run(serve(a)))
     commands.add_parser("push", help="send stdin to the phone").set_defaults(run=push)
     commands.add_parser("status", help="print the daemon's state as JSON").set_defaults(run=status)
+    past = commands.add_parser("history", help="list or search every past copy from both devices, newest first, as JSON")
+    past.add_argument("query", nargs="?", help="text the copy holds; * stands for anything")
+    past.add_argument("--limit", type=int, default=50)
+    past.add_argument("--origin", choices=["phone", ORIGIN], help="only copies made on this device")
+    past.add_argument("--before", help="only copies older than this time (ISO 8601)")
+    past.set_defaults(run=show_history)
+    again = commands.add_parser("copy", help="put a past copy back on the clipboard")
+    again.add_argument("clip_id", help="the clip_id history printed")
+    again.set_defaults(run=copy)
     args = parser.parse_args()
     args.run(args)
 

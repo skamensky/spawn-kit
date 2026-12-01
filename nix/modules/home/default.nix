@@ -22,6 +22,7 @@
     ./desktop.nix
     ./clipboard-sync.nix
     ./facebook.nix
+    ./keyboard-remote.nix
     ./disk-usage.nix
     ./events.nix
     ./plasma.nix
