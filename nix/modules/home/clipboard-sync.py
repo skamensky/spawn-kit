@@ -17,6 +17,10 @@ app.clipboard_history, with the pictures the phone copied. history lists or
 searches it as JSON and copy puts one of its entries back on the clipboard. Both
 ask serve over its socket, which already holds a session, and sign in themselves
 when it is not running.
+
+import adds what CopyQ already holds to that history: the copies made before the
+history existed, or while serve was not installed. A clip's id comes from its
+text, so importing again adds nothing.
 """
 import argparse
 import hashlib
@@ -416,6 +420,53 @@ def copy(args):
         sys.exit(1)
 
 
+# What import reads: the text of every item CopyQ holds, newest first, without the ones it hides
+# and the secrets password managers mark.
+COPYQ_TEXTS = """
+var texts = []
+for (var row = 0; row < size(); row++) {
+    var item = getItem(row)
+    if (str(item['application/x-copyq-hidden']) === '1') continue
+    if (str(item['x-kde-passwordManagerHint']) === 'secret') continue
+    var text = item['text/plain']
+    if (text && text.length) texts.push(str(text))
+}
+JSON.stringify(texts)
+"""
+IMPORT_NAMESPACE = uuid.UUID("6f0b6a43-6e0e-4c55-9d0c-2f6f3f3b7a11")
+IMPORT_ROWS = 200
+IMPORT_CHARS = 1_500_000
+
+
+def import_clips(texts, now):
+    """The history rows for CopyQ's texts, newest first. CopyQ keeps no copy times, so each is a second older than the one above it."""
+    clips, seen = [], set()
+    for text in texts:
+        hashed = digest(text)
+        if not text.strip() or len(text) > MAX_CHARS or hashed in seen:
+            continue
+        seen.add(hashed)
+        copied = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - len(clips)))
+        clips.append({"clip_id": str(uuid.uuid5(IMPORT_NAMESPACE, hashed)), "kind": "text", "content": text, "copied_at": copied})
+    return clips
+
+
+def import_history(_args):
+    found = subprocess.run(["copyq", "eval", "--", COPYQ_TEXTS], capture_output=True, text=True, check=True).stdout
+    clips = import_clips(json.loads(found), time.time())
+    session = Session()
+    batch, chars, sent = [], 0, 0
+    for clip in clips + [None]:
+        if batch and (clip is None or len(batch) == IMPORT_ROWS or chars + len(clip["content"]) > IMPORT_CHARS):
+            rest(session, "rpc/ingest_clipboard_history", {"p_origin": ORIGIN, "p_clips": batch})
+            sent += len(batch)
+            batch, chars = [], 0
+        if clip is not None:
+            batch.append(clip)
+            chars += len(clip["content"])
+    print(json.dumps({"imported": sent}))
+
+
 def status(_args):
     try:
         state = json.loads(STATUS.read_text())
@@ -443,6 +494,7 @@ def main():
     again = commands.add_parser("copy", help="put a past copy back on the clipboard")
     again.add_argument("clip_id", help="the clip_id history printed")
     again.set_defaults(run=copy)
+    commands.add_parser("import", help="add what CopyQ already holds to the history; safe to repeat").set_defaults(run=import_history)
     args = parser.parse_args()
     args.run(args)
 
