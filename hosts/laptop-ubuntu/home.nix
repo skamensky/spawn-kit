@@ -70,4 +70,37 @@
     };
     Install.WantedBy = [ "timers.target" ];
   };
+
+  # The jachnun-heaven flythrough renders at night on the GPU: the timer starts it at 23:00, it resumes
+  # from the last finished frame, gives way to the VM and other GPU users, and exits at 08:00. systemd
+  # restarts it if it is killed; exit 2 means the scene itself failed and restarting would not help.
+  # tools/fly-render in that repository is the interface (start, stop, off, status).
+  systemd.user.services.jachnun-fly = {
+    Unit = {
+      Description = "Render the jachnun-heaven flythrough overnight";
+      ConditionPathExists = "${config.home.homeDirectory}/repos/skamensky/jachnun-heaven/tools/fly-render";
+    };
+    Service = {
+      Environment = [ "PATH=${config.home.profileDirectory}/bin:/usr/bin:/bin" ];
+      ExecStart = "${config.home.homeDirectory}/repos/skamensky/jachnun-heaven/tools/fly-render run";
+      Restart = "on-failure";
+      RestartSec = "2min";
+      RestartPreventExitStatus = "2";
+      Nice = 19;
+      CPUSchedulingPolicy = "idle";
+      IOSchedulingClass = "idle";
+      CPUQuota = "50%";
+      # The kernel may kill Blender when memory runs out; the job waits for memory and carries on.
+      OOMPolicy = "continue";
+    };
+  };
+  systemd.user.timers.jachnun-fly = {
+    Unit.Description = "Nightly jachnun-heaven flythrough render";
+    Timer = {
+      OnCalendar = "*-*-* 23:00:00 Asia/Jerusalem";
+      # A missed 23:00 starts it on the next wake; in the daytime the job exits at once.
+      Persistent = true;
+    };
+    Install.WantedBy = [ "timers.target" ];
+  };
 }
