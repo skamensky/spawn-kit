@@ -467,6 +467,5 @@ has no build for the new release. Then confirm `nvidia-smi`, a Wayland session
 (`echo $XDG_SESSION_TYPE`), `virsh net-list --all` and a Windows VM start with GPU handoff and Looking
 Glass, Citrix and Webex; the vendor `.deb` packages are the most likely to break.
 On Wayland, also check that `vm-start` does not name `gnome-shell` as an RTX
-holder, that Looking Glass still releases input on ungrab (its patch and
-`lg-watchdog` are X11 code, so the client must run on XWayland) and that CopyQ
+holder, that Looking Glass still releases input on ungrab and that CopyQ
 records copies.

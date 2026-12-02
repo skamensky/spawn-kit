@@ -458,14 +458,9 @@ and recovery; routine automation can use SSH.
 - **Alt+Tab into the viewer (X11):** B7 dropped the pointer-enter event that arrives
   when a window is raised under the pointer during a grab (GNOME's Alt+Tab switcher
   sends it with the Ungrab mode). Master accepts that event (see gnif/LookingGlass#1350).
-- **Input stall watchdog:** `vm-view` runs `scripts/lg-watchdog.py` beside the
-  viewer as a safety net. While the viewer is focused, the pointer is over it and X
-  sees input, its SPICE input channels must send; the main channel (the client's
-  first socket) and any channel streaming while the user is idle (the microphone) do
-  not count. After 1.5 s without traffic the watchdog silently restarts the viewer, appending the event to
-  `~/.local/state/spawnkit/looking-glass-stalls.jsonl`; more than five restarts in a
-  minute stops `vm-view`. The viewer's own log is
-  `~/.local/state/spawnkit/looking-glass.log`.
+- **Viewer log:** `vm-view` appends the client's output to
+  `~/.local/state/spawnkit/looking-glass.log`. The client waits silently while
+  Windows boots (`win:disableWaitingMessage`) and starts drawing once the IDD streams.
 - **Clipboard history:** CopyQ runs on both systems and Ctrl+` opens it on whichever
   one has the keyboard. Ubuntu's CopyQ saves new items within 10 s, and a user path
   unit copies its tabs to `~/Shared/.copyq` (`personal.desktop.copyqShare`). At each

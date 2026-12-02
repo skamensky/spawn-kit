@@ -429,24 +429,15 @@ def fill_looking_glass_screen(seconds=15):
         subprocess.run([*scripting, 'org.kde.kwin.Scripting.unloadScript', 'spawnkit-lg-fullscreen'], capture_output=True)
 
 
-def view_looking_glass(command, port, fullscreen=True):
-    """Run the viewer, restarting it when lg-watchdog finds it has stopped forwarding input."""
+def view_looking_glass(command, fullscreen=True):
+    """Run the viewer, logging to the spawnkit state directory, until it exits."""
     state = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'spawnkit'
     state.mkdir(parents=True, exist_ok=True)
-    restarts = []
-    while True:
-        with (state / 'looking-glass.log').open('a') as log:
-            client = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
-        if fullscreen:
-            threading.Thread(target=fill_looking_glass_screen, daemon=True).start()
-        watchdog = subprocess.Popen(['/usr/bin/python3', '-I', str(Path(__file__).with_name('lg-watchdog.py')), '--pid', str(client.pid), '--port', str(port), '--log', str(state / 'looking-glass-stalls.jsonl')])
-        client.wait()
-        if watchdog.wait() != 75:
-            return
-        now = time.monotonic()
-        restarts = [t for t in restarts if t > now - 60] + [now]
-        if len(restarts) > 5:
-            raise RuntimeError(f"Looking Glass stalled {len(restarts)} times in a minute; see {state / 'looking-glass-stalls.jsonl'}")
+    with (state / 'looking-glass.log').open('a') as log:
+        client = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+    if fullscreen:
+        threading.Thread(target=fill_looking_glass_screen, daemon=True).start()
+    client.wait()
 
 
 def start_without_rtx(name):
@@ -688,7 +679,7 @@ def main():
                 # While focused, the keyboard belongs to Windows (Alt+Tab, Super); Insert is the escape key (the laptop has no Right Ctrl).
                 # The view usually opens while Windows still boots and its IDD is not streaming yet; the client waits
                 # on its own, so its "Transport Source Not Available" box is only noise.
-                view_looking_glass(['looking-glass-client', '-f', f"/dev/shm/{active['looking_glass_name']}", 'spice:host=127.0.0.1', f"spice:port={spice.get('port')}", 'audio:micDefault=allow', 'input:grabKeyboardOnFocus=yes', 'input:escapeKey=KEY_INSERT', 'win:disableWaitingMessage=yes'] + ([] if args.windowed else ['win:fullScreen=yes']), int(spice.get('port')), fullscreen=not args.windowed)
+                view_looking_glass(['looking-glass-client', '-f', f"/dev/shm/{active['looking_glass_name']}", 'spice:host=127.0.0.1', f"spice:port={spice.get('port')}", 'audio:micDefault=allow', 'input:grabKeyboardOnFocus=yes', 'input:escapeKey=KEY_INSERT', 'win:disableWaitingMessage=yes'] + ([] if args.windowed else ['win:fullScreen=yes']), fullscreen=not args.windowed)
         else:
             if args.action == "vm-define" or (args.action in ("plan", "apply") and any(cfg[k] for k in ("nvidia", "virtualization", "gpu_handoff", "windows_vm"))):
                 native_only()
