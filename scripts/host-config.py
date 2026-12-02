@@ -686,7 +686,9 @@ def main():
                     raise ValueError('The running VM has no active local SPICE port')
                 # Calls in Windows open the microphone without a prompt; Looking Glass still shows its indicator.
                 # While focused, the keyboard belongs to Windows (Alt+Tab, Super); Insert is the escape key (the laptop has no Right Ctrl).
-                view_looking_glass(['looking-glass-client', '-f', f"/dev/shm/{active['looking_glass_name']}", 'spice:host=127.0.0.1', f"spice:port={spice.get('port')}", 'audio:micDefault=allow', 'input:grabKeyboardOnFocus=yes', 'input:escapeKey=KEY_INSERT'] + ([] if args.windowed else ['win:fullScreen=yes']), int(spice.get('port')), fullscreen=not args.windowed)
+                # The view usually opens while Windows still boots and its IDD is not streaming yet; the client waits
+                # on its own, so its "Transport Source Not Available" box is only noise.
+                view_looking_glass(['looking-glass-client', '-f', f"/dev/shm/{active['looking_glass_name']}", 'spice:host=127.0.0.1', f"spice:port={spice.get('port')}", 'audio:micDefault=allow', 'input:grabKeyboardOnFocus=yes', 'input:escapeKey=KEY_INSERT', 'win:disableWaitingMessage=yes'] + ([] if args.windowed else ['win:fullScreen=yes']), int(spice.get('port')), fullscreen=not args.windowed)
         else:
             if args.action == "vm-define" or (args.action in ("plan", "apply") and any(cfg[k] for k in ("nvidia", "virtualization", "gpu_handoff", "windows_vm"))):
                 native_only()
