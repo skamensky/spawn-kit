@@ -533,6 +533,11 @@ def fetch_icon(site, client):
     portal = re.search(r"\.(gov\.[a-z]{2})$", base)
     successors = SUCCESSORS.get(base, []) + ([f"www.{portal.group(1)}"] if portal else [])
     for domain in dict.fromkeys([site, base, "www." + base, *successors]):
+        if domain.startswith("https://"):
+            name = save_icon(site, [domain])
+            if name:
+                return name, "site"
+            continue
         try:
             candidates = declared_icons(f"https://{domain}/")
         except Exception:
@@ -543,8 +548,9 @@ def fetch_icon(site, client):
     return None, None
 
 
-# Domains whose own page has no icon left: an app hosted on a platform shows the platform's, and
-# a retired site its successor's.
+# Domains whose own page has no icon left or walls off every client but a real browser: an app
+# hosted on a platform shows the platform's, a retired site its successor's or parent's, and a
+# walled one an image its owner (or Wikipedia) publishes, named by full URL.
 SUCCESSORS = {
     "herokuapp.com": ["heroku.com"],
     "azurewebsites.net": ["azure.microsoft.com"],
@@ -558,6 +564,11 @@ SUCCESSORS = {
     "mygreatlakes.org": ["nelnet.com"],
     "fireship.app": ["fireship.io"],
     "illacloud.com": ["illa.ai"],
+    "car2go.co.il": ["gotoglobal.com"],
+    "cartusvirtualresources.com": ["cartus.com"],
+    "campaignercrm.com": ["campaigner.com"],
+    "binance.com": ["https://bin.bnbstatic.com/static/images/common/favicon.ico"],
+    "sunpass.com": ["https://upload.wikimedia.org/wikipedia/en/c/c8/SunPassLogo.png"],
 }
 
 ARCHIVE = "https://web.archive.org/web/2025id_/"
