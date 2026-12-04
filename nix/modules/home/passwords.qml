@@ -228,16 +228,29 @@ Window {
                             }
                             implicitWidth: Theme.tileSize; implicitHeight: Theme.tileSize
                             radius: Theme.radiusMd
-                            color: Qt.hsla(hue, 0.55, Theme.dark ? 0.62 : 0.5, Theme.dark ? 0.2 : 0.14)
+                            // A site's own icon sits on a light tile, since most are drawn for a
+                            // white page; the monogram stands in until it has loaded, or for good.
+                            color: siteIcon.status === Image.Ready ? "#f7f7f8"
+                                 : Qt.hsla(hue, 0.55, Theme.dark ? 0.62 : 0.5, Theme.dark ? 0.2 : 0.14)
+                            Image {
+                                id: siteIcon
+                                anchors.centerIn: parent
+                                width: 24; height: 24
+                                source: row.modelData.icon || ""
+                                sourceSize: Qt.size(64, 64)
+                                asynchronous: true
+                                smooth: true; mipmap: true
+                                visible: status === Image.Ready
+                            }
                             Kirigami.Icon {
                                 anchors.centerIn: parent
-                                visible: row.modelData.kind === "key"
+                                visible: row.modelData.kind === "key" && siteIcon.status !== Image.Ready
                                 width: 18; height: 18
                                 source: "dialog-password"
                             }
                             Text {
                                 anchors.centerIn: parent
-                                visible: row.modelData.kind !== "key"
+                                visible: row.modelData.kind !== "key" && siteIcon.status !== Image.Ready
                                 text: row.modelData.monogram
                                 font.family: Theme.display
                                 font.pointSize: Theme.leadSize
@@ -327,6 +340,22 @@ Window {
                 Layout.leftMargin: Theme.s3
                 Layout.rightMargin: Theme.s3
                 Layout.bottomMargin: Theme.s1
+                spacing: Theme.s2
+                Rectangle {
+                    visible: headerIcon.status === Image.Ready
+                    implicitWidth: 22; implicitHeight: 22
+                    radius: 5
+                    color: "#f7f7f8"
+                    Image {
+                        id: headerIcon
+                        anchors.centerIn: parent
+                        width: 16; height: 16
+                        source: root.selected && root.selected.icon ? root.selected.icon : ""
+                        sourceSize: Qt.size(64, 64)
+                        asynchronous: true
+                        smooth: true; mipmap: true
+                    }
+                }
                 Text {
                     Layout.fillWidth: true
                     text: root.selected ? root.selected.title : ""

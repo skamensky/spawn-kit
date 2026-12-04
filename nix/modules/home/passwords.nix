@@ -23,7 +23,7 @@ let
       exit
     fi
     export SPAWNKIT_PASSWORDS_QML=${share}/passwords.qml SPAWNKIT_UI=${share}
-    export PATH=${pkgs.wl-clipboard}/bin:$PATH
+    export PATH=${pkgs.wl-clipboard}/bin:$PATH SPAWNKIT_CURL_IMPERSONATE=${pkgs.curl-impersonate}/bin
     exec /usr/bin/python3 -I ${share}/passwords.py "$@"
   '';
 in

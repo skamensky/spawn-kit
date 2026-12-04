@@ -4,6 +4,9 @@ sync                    pull the bundle, keep its logins and keys in the Secret 
                         tell the picker; prints {"entries": N, "changed": bool} as JSON
 search [QUERY] [--context TEXT] [--limit N]
                         print the ranked matches for QUERY as JSON (never the secrets themselves)
+icons [--retry]         fetch each site's own icon into the cache (with --retry, also the sites
+                        that had none); prints what it fetched, the sites without one and the
+                        entries no site is known for, as JSON. sync runs it after every pull.
 show                    open the picker (the wrapper sends this straight over D-Bus)
 serve                   run the picker: a resident window that opens in a frame on Ctrl+Alt+P
                         (a shortcut its KWin script registers)
@@ -25,6 +28,13 @@ keyboard layout (Hebrew included) and for any character. Ctrl+C only copies; tha
 after CLEAR_SECONDS. The picker has no focus by then, so wl-copy (Wayland's data-control
 protocol) restores and clears the clipboard rather than Qt.
 
+Each entry shows its site's icon: the one the site declares in its page (apple-touch-icon, then
+the largest icon link or manifest icon, then /favicon.ico), fetched straight from the site with
+a browser's TLS fingerprint (curl-impersonate), and kept as a 64 px PNG under ICONS. Only for a
+site that is gone or still refuses does the Wayback Machine get asked, and only for its
+registrable domain. Entries without a URL (API keys, bank
+records) find their site by name in SITES. The picker draws the monogram until an icon exists.
+
 An entry is every object in the bundle with a password (Chrome's /logins, /banks, ...) and every
 token, key or password that stands alone (/github/GITHUB_TOKEN). The search reads intent:
 - each word typed must match the site, the account or the path, ranked exact > prefix > inside a
@@ -37,6 +47,7 @@ token, key or password that stands alone (/github/GITHUB_TOKEN). The search read
 """
 import argparse
 import gzip
+import html.parser
 import hashlib
 import importlib.util
 import json
@@ -49,6 +60,7 @@ import threading
 import time
 import unicodedata
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 NAME = "tech.shmuel.passwords"
@@ -58,6 +70,10 @@ HELPER = Path.home() / "repos/skamensky/personal-gcp/scripts/personal-secrets.py
 KEYRING_ATTRS = {"application": APP_ID, "kind": "index"}
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "spawnkit/passwords.json"
 QML = Path(os.environ.get("SPAWNKIT_PASSWORDS_QML", Path(__file__).with_name("passwords.qml")))
+ICONS = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / APP_ID / "icons"
+ICON_SIZE = 64
+ICON_RETRY_DAYS = 7  # a site without a usable icon is asked again after this long
+ICON_TIMEOUT = 12
 CLEAR_SECONDS = 30
 PASTE_SECONDS = 1.5
 # The previous window has keyboard focus again this long after the picker hides.
@@ -103,6 +119,53 @@ ALIASES = {
 }
 
 
+# The site of an entry that has no URL, by the name of a path segment or a word in one, deepest
+# segment first: /hosting/FLY_API_TOKEN -> fly.io, /polymarket/grafana/... -> grafana.com.
+# TODO: sweep again as the bundle grows: `spawnkit-passwords icons` lists the entries with no
+# known site under "unmapped" and the sites that gave no icon under "failed".
+SITES = {
+    "airtable": "airtable.com",
+    "android": "android.com",
+    "amex": "americanexpress.com",
+    "americanexpress": "americanexpress.com",
+    "chase": "chase.com",
+    "discount": "discountbank.co.il",
+    "fileright": "fileright.com",
+    "idme": "id.me",
+    "israel_tax_authority": "gov.il",
+    "schwab": "schwab.com",
+    "wells": "wellsfargo.com",
+    "wellsfargo": "wellsfargo.com",
+    "wise": "wise.com",
+    "github": "github.com",
+    "google": "google.com",
+    "fly": "fly.io",
+    "namecheap": "namecheap.com",
+    "vercel": "vercel.com",
+    "jam": "jam.dev",
+    "linear": "linear.app",
+    "notion": "notion.so",
+    "openai": "openai.com",
+    "opensky": "opensky-network.org",
+    "polymarket": "polymarket.com",
+    "grafana": "grafana.com",
+    "supabase": "supabase.com",
+    "tailscale": "tailscale.com",
+}
+# Android logins (android://...@com.netflix.mediaclient) name an app; its reversed package is
+# its site (netflix.com) except for these.
+APPS = {
+    "com.ichi2.anki": "ankiweb.net",
+    "com.eco.global.app": "ecovacs.com",
+    "com.usm.catanuniverse": "catanuniverse.com",
+    "com.pcentra.ravkavonlinemobile": "ravkavonline.co.il",
+    "il.co.inmanage.aroma": "aroma.co.il",
+    "com.android.chrome": "google.com",
+    "com.tplink.iot": "tp-link.com",
+    "arbox.app.com": "arboxapp.com",
+}
+
+
 def fold(text):
     """Lower case without accents; Hebrew letters stay."""
     return "".join(c for c in unicodedata.normalize("NFKD", str(text)) if not unicodedata.combining(c)).lower()
@@ -128,6 +191,18 @@ def site_label(host):
     labels = [label for label in host.split(".") if label]
     meaningful = [label for label in labels if label not in NOISE and not label.isdigit()]
     return meaningful[-1] if meaningful else (labels[0] if labels else "")
+
+
+def app_site(package):
+    return APPS.get(package) or base_domain(".".join(reversed(package.split("."))))
+
+
+def site_of(segments):
+    for segment in reversed(segments):
+        for name in [fold(segment)] + words(segment):
+            if name in SITES:
+                return SITES[name]
+    return ""
 
 
 # ---------------------------------------------------------------------------------------------
@@ -182,7 +257,8 @@ def record_entry(path, record):
     return {"id": path, "kind": "login", "title": title, "site": site, "host": host, "url": url,
             "username": username, "name": str(record.get("name") or ""), "group": segments[0],
             "path": segments, "password": record["password"], "note": str(record.get("note") or ""),
-            "fields": flat_fields(record)}
+            "fields": flat_fields(record),
+            "icon": app_site(host) if url.startswith("android://") else host or site_of(segments)}
 
 
 def lone_entry(path, key, value):
@@ -190,7 +266,7 @@ def lone_entry(path, key, value):
     owner = " ".join(segments[:-1]).replace("_", " ").replace("-", " ")
     return {"id": path, "kind": "key", "title": f"{owner} {key}".strip(), "site": segments[0], "host": "",
             "url": "", "username": "", "name": key, "group": segments[0], "path": segments,
-            "password": value, "note": "", "fields": [[key, value]]}
+            "password": value, "note": "", "fields": [[key, value]], "icon": site_of(segments)}
 
 
 def keyring():
@@ -242,10 +318,303 @@ def sync():
     changed = digest != hashlib.sha256(json.dumps(keyring_read(), sort_keys=True).encode()).hexdigest()
     if changed:
         keyring_write(entries)
-    # The picker, if it runs, swaps the new index in; a sync never starts it.
+    reload_picker()
+    try:
+        found = icons(entries)
+    except Exception as exc:  # icons are decoration: a failed sweep never fails the sync
+        found = {"error": str(exc)}
+    if found.get("fetched"):
+        reload_picker()
+    return {"entries": len(entries), "changed": changed,
+            "icons": {k: len(v) if isinstance(v, list) else v for k, v in found.items()}}
+
+
+def reload_picker():
+    # The picker, if it runs, swaps the new index and icons in; a sync never starts it.
     subprocess.run(["busctl", "--user", "--auto-start=no", "call", NAME, PATH, NAME, "Reload"],
                    capture_output=True)
-    return {"entries": len(entries), "changed": changed}
+
+
+# ---------------------------------------------------------------------------------------------
+# Site icons: fetched from each site into ICONS, with index.json recording every site asked.
+
+def fetchable(host):
+    labels = host.split(".")
+    return (len(labels) >= 2 and not labels[-1].isdigit() and ":" not in host
+            and labels[-1] not in {"local", "internal", "lan", "home", "localhost", "test"}
+            and not host.endswith(".ts.net"))
+
+
+def base_domain(host):
+    """my.wellsfargo.com -> wellsfargo.com, www.bank.co.il -> bank.co.il."""
+    labels = host.split(".")
+    keep = 3 if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in {"co", "com", "org", "gov", "ac", "net", "edu"} else 2
+    return ".".join(labels[-keep:])
+
+
+def icon_index():
+    try:
+        return json.loads((ICONS / "index.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def icon_urls():
+    """site -> file URL of its icon, for the picker."""
+    return {site: (ICONS / record["file"]).as_uri() for site, record in icon_index().items()
+            if record.get("file") and (ICONS / record["file"]).exists()}
+
+
+class IconLinks(html.parser.HTMLParser):
+    """The icons a page declares, its web app manifest, and where it sends a browser on."""
+    def __init__(self):
+        super().__init__()
+        self.links, self.logos, self.manifest, self.onward, self.base = [], [], None, None, None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "base" and a.get("href"):
+            self.base = self.base or a["href"]
+        # A page with no icon at all still shows its logo; it is the last thing tried.
+        if tag == "img" and a.get("src") and "logo" in f"{a['src']} {a.get('alt', '')} {a.get('class', '')}".lower():
+            self.logos.append(a["src"])
+        if tag == "meta" and (a.get("http-equiv") or "").lower() == "refresh":
+            found = re.search(r"url\s*=\s*['\"]?([^'\";]+)", a.get("content") or "", re.I)
+            self.onward = self.onward or (found and found.group(1).strip())
+        if tag != "link":
+            return
+        rel, href = (a.get("rel") or "").lower().split(), a.get("href")
+        if not href or href.startswith("data:") or "mask-icon" in rel:
+            return
+        if "manifest" in rel:
+            self.manifest = href
+        elif {"icon", "apple-touch-icon", "apple-touch-icon-precomposed"} & set(rel):
+            self.links.append((icon_size(a.get("sizes"), href, a.get("type"),
+                                         any(r.startswith("apple-touch-icon") for r in rel)), href))
+
+
+def icon_size(sizes, href, kind=None, touch=False):
+    found = [int(n) for n in re.findall(r"(\d+)x\d+", sizes or "")]
+    if href.split("?")[0].endswith(".svg") or "svg" in (kind or "") or "any" in (sizes or ""):
+        return 256
+    return max(found) if found else 180 if touch else 32
+
+
+def curls():
+    """The newest Chrome, then the newest Safari, that curl-impersonate imitates. Bot walls in
+    front of many sites refuse Python's or curl's TLS handshake and let a browser's through, and
+    a few that still refuse Chrome's let Safari's through."""
+    tools = list(Path(os.environ.get("SPAWNKIT_CURL_IMPERSONATE", "/nonexistent")).iterdir())
+
+    def newest(browser):
+        found = [b for b in tools if re.fullmatch(rf"curl_{browser}\d+", b.name)]
+        if not found:
+            raise SystemExit("spawnkit-passwords: SPAWNKIT_CURL_IMPERSONATE names no curl-impersonate")
+        return str(max(found, key=lambda b: int(b.name.removeprefix(f"curl_{browser}"))))
+    return [newest("chrome"), newest("safari")]
+
+
+CURL = threading.local()  # .path: the client fetch_icon is using
+
+
+ARCHIVE_PACE = threading.Lock()
+
+
+def http_get(url, limit, timeout=ICON_TIMEOUT):
+    """(final URL, body). -k: an icon carries no credentials, and small sites often serve a
+    certificate chain only a browser repairs."""
+    if url.startswith(ARCHIVE):
+        return archive_get(url, limit, timeout)
+    return curl_get(url, limit, timeout)
+
+
+def archive_get(url, limit, timeout):
+    """The Wayback Machine refuses connections for minutes from a client that asks too fast, so
+    its requests go one at a time, a few seconds apart, waiting out a refusal once."""
+    with ARCHIVE_PACE:
+        for wait in (60, None):
+            time.sleep(4)
+            try:
+                return curl_get(url, limit, timeout)
+            except ConnectionRefusedError:
+                if wait is None:
+                    raise
+                time.sleep(wait)
+
+
+def curl_get(url, limit, timeout):
+    result = subprocess.run([CURL.path, "-sSLkf", "--max-redirs", "6", "-m", str(timeout), "--max-filesize", str(limit),
+                             "-w", "%{stderr}%{url_effective}", url], capture_output=True)
+    if result.returncode == 7:
+        raise ConnectionRefusedError(url)
+    if result.returncode:
+        raise OSError(result.stderr.decode("utf-8", "replace").strip()[:200])
+    return result.stderr.decode("utf-8", "replace").strip().splitlines()[-1], result.stdout[:limit]
+
+
+def declared_icons(url, timeout=ICON_TIMEOUT, wrap=lambda u: u):
+    """The icon URLs a page declares, best first, then its /favicon.ico. It follows a meta
+    refresh or a script's literal location once, as a browser would; wrap maps each URL the page
+    names to where it is fetched (an archive keeps them under its own prefix)."""
+    final, page = http_get(url, 8_000_000, timeout)
+    text = page.decode("utf-8", "replace")
+    links = IconLinks()
+    links.feed(text)
+    onward = links.onward
+    if not onward and not links.links:
+        found = re.search(r"location(?:\.href)?\s*=\s*[\"']([^\"']+)[\"']", text)
+        onward = found and found.group(1)
+    if onward and not links.links and urllib.parse.urljoin(final, onward) != final:
+        final, page = http_get(wrap(urllib.parse.urljoin(final, onward)), 8_000_000, timeout)
+        links = IconLinks()
+        links.feed(page.decode("utf-8", "replace"))
+    final = urllib.parse.urljoin(final, links.base or "")
+    found = [(size, wrap(urllib.parse.urljoin(final, href))) for size, href in links.links]
+    if links.manifest:
+        try:
+            where = wrap(urllib.parse.urljoin(final, links.manifest))
+            manifest = json.loads(http_get(where, 200_000, timeout)[1])
+            found += [(icon_size(i.get("sizes"), i["src"], i.get("type")), wrap(urllib.parse.urljoin(where, i["src"])))
+                      for i in manifest.get("icons", []) if i.get("src") and "monochrome" not in (i.get("purpose") or "")]
+        except Exception:
+            pass
+    return ([u for _, u in sorted(found, key=lambda f: -f[0])] + [wrap(urllib.parse.urljoin(final, "/favicon.ico"))]
+            + [wrap(urllib.parse.urljoin(final, src)) for src in links.logos[:2]])
+
+
+def decode_icon(data):
+    """The largest image in data (an .ico holds several), as a square ICON_SIZE QImage, or None."""
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QSize, Qt
+    from PySide6.QtGui import QImage, QImageReader, QPainter
+    best = None
+    buffer = QBuffer()
+    buffer.setData(QByteArray(data))
+    buffer.open(QIODevice.ReadOnly)
+    # An SVG behind an XML prologue or a long comment escapes Qt's sniffing.
+    reader = QImageReader(buffer, b"svg" if b"<svg" in data[:4096] and b"<html" not in data[:4096] else b"")
+    if reader.format() == b"svg":
+        reader.setScaledSize(QSize(ICON_SIZE, ICON_SIZE))
+    for _ in range(max(1, reader.imageCount())):
+        image = reader.read()
+        if not image.isNull() and (best is None or image.width() > best.width()):
+            best = image
+        if not reader.jumpToNextImage():
+            break
+    if best is None or min(best.width(), best.height()) < 16:
+        return None
+    scaled = best.scaled(ICON_SIZE, ICON_SIZE, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    square = QImage(ICON_SIZE, ICON_SIZE, QImage.Format_ARGB32_Premultiplied)
+    square.fill(Qt.transparent)
+    painter = QPainter(square)
+    painter.drawImage((ICON_SIZE - scaled.width()) // 2, (ICON_SIZE - scaled.height()) // 2, scaled)
+    painter.end()
+    return square
+
+
+def save_icon(site, candidates, timeout=ICON_TIMEOUT):
+    for url in dict.fromkeys(candidates):
+        try:
+            image = decode_icon(http_get(url, 2_000_000, timeout)[1])
+        except Exception:
+            continue
+        if image is not None:
+            name = re.sub(r"[^a-z0-9.-]", "_", site) + ".png"
+            if image.save(str(ICONS / name), "PNG"):
+                return name
+    return None
+
+
+def fetch_icon(site, client):
+    """The best icon the site declares, from the site, its parent domain or that domain's www,
+    then a successor: (file name, "site"), or (None, None)."""
+    CURL.path = client
+    base = base_domain(site)
+    # A national government's services share its portal's icon (gov.il, gov.gr).
+    portal = re.search(r"\.(gov\.[a-z]{2})$", base)
+    successors = SUCCESSORS.get(base, []) + ([f"www.{portal.group(1)}"] if portal else [])
+    for domain in dict.fromkeys([site, base, "www." + base, *successors]):
+        try:
+            candidates = declared_icons(f"https://{domain}/")
+        except Exception:
+            candidates = [f"https://{domain}/favicon.ico"]
+        name = save_icon(site, candidates)
+        if name:
+            return name, "site"
+    return None, None
+
+
+# Domains whose own page has no icon left: an app hosted on a platform shows the platform's, and
+# a retired site its successor's.
+SUCCESSORS = {
+    "herokuapp.com": ["heroku.com"],
+    "azurewebsites.net": ["azure.microsoft.com"],
+    "play-with-docker.com": ["docker.com"],
+    "studentloans.gov": ["studentaid.gov"],
+    "gigya.com": ["sap.com"],
+    "pivotaltracker.com": ["pivotal.io"],
+    "tplink.com": ["tp-link.com"],
+    "budibase.app": ["budibase.com"],
+    "metabaseapp.com": ["metabase.com"],
+    "mygreatlakes.org": ["nelnet.com"],
+    "fireship.app": ["fireship.io"],
+    "illacloud.com": ["illa.ai"],
+}
+
+ARCHIVE = "https://web.archive.org/web/2025id_/"
+
+
+def archived_icon(site, client):
+    """For a site that is gone or still walls off a browser-like client: the icon the Wayback
+    Machine kept for its registrable domain. Only that domain goes to the archive, never a
+    subdomain an account may have named."""
+    CURL.path = client
+    base = base_domain(site)
+
+    def wrap(url):
+        return url if url.startswith("https://web.archive.org/") else ARCHIVE + url
+
+    try:
+        candidates = declared_icons(ARCHIVE + f"https://{base}/", 25, wrap)
+    except Exception:
+        candidates = [ARCHIVE + f"https://{base}/favicon.ico"]
+    name = save_icon(site, candidates[:4], 25)
+    return (name, "archive") if name else (None, None)
+
+
+def icons(entries=None, retry=False):
+    clients = curls()
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    os.environ.setdefault("QT_LOGGING_RULES", "qt.gui.imageio=false")  # libpng's chatter on odd icons
+    from PySide6.QtGui import QGuiApplication
+    app = QGuiApplication.instance() or QGuiApplication(sys.argv[:1])  # noqa: F841 (image plugins)
+    entries = keyring_read() if entries is None else entries
+    sites = sorted({e["icon"] for e in entries if e.get("icon") and fetchable(e["icon"])})
+    index = icon_index()
+    now = time.time()
+
+    def due(site):
+        record = index.get(site)
+        if record is None:
+            return True
+        if record.get("file"):
+            return not (ICONS / record["file"]).exists()
+        return retry or now - record.get("checked", 0) > ICON_RETRY_DAYS * 86400
+
+    todo = [site for site in sites if due(site)]
+    ICONS.mkdir(parents=True, exist_ok=True)
+    # Each pass takes what the one before missed.
+    for fetch, client, threads in [(fetch_icon, clients[0], 24), (fetch_icon, clients[1], 24),
+                                   (archived_icon, clients[0], 1)]:
+        missed = [site for site in todo if not index.get(site, {}).get("file") or index[site]["checked"] != now]
+        with ThreadPoolExecutor(threads) as pool:
+            for site, (name, source) in zip(missed, pool.map(lambda site: fetch(site, client), missed)):
+                index[site] = {"file": name, "source": source, "checked": now}
+    tmp = ICONS / "index.json.tmp"
+    tmp.write_text(json.dumps(index, indent=1, sort_keys=True))
+    tmp.replace(ICONS / "index.json")
+    return {"sites": len(sites), "fetched": [s for s in todo if index[s]["file"]],
+            "failed": sorted(s for s in sites if not index.get(s, {}).get("file")),
+            "unmapped": sorted({e["title"] for e in entries if not e.get("icon")})}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -257,6 +626,7 @@ class Index:
         self.by_id = {e["id"]: e for e in entries}
         self.state = state
         self.fields = [self._fields(e) for e in entries]
+        self.icons = icon_urls()
 
     @staticmethod
     def _fields(e):
@@ -334,14 +704,15 @@ class Index:
                     score = -1
                 scored.append((score, entry))
         scored.sort(key=lambda pair: (-pair[0], pair[1]["title"], pair[1]["username"]))
-        return [public(e) for _, e in scored[:limit]]
+        return [public(e, self.icons) for _, e in scored[:limit]]
 
 
-def public(e):
+def public(e, icons):
     where = "/" + "/".join(e["path"][:-1]) if e["kind"] == "key" else e["group"] if e["group"] in CATEGORIES - {"logins"} else ""
     subtitle = " · ".join(x for x in (e["username"], where) if x)
     return {"id": e["id"], "title": e["title"], "subtitle": subtitle, "kind": e["kind"],
-            "username": e["username"], "url": e["url"], "monogram": (e["site"] or e["title"] or "?")[:1].upper()}
+            "username": e["username"], "url": e["url"], "monogram": (e["site"] or e["title"] or "?")[:1].upper(),
+            "icon": icons.get(e.get("icon", ""), "")}
 
 
 def typo(a, b):
@@ -678,6 +1049,8 @@ def main():
     search.add_argument("query", nargs="?", default="")
     search.add_argument("--context", default="")
     search.add_argument("--limit", type=int, default=LIMIT)
+    icons_parser = sub.add_parser("icons")
+    icons_parser.add_argument("--retry", action="store_true")
     sub.add_parser("show")
     sub.add_parser("serve")
     args = parser.parse_args()
@@ -685,6 +1058,10 @@ def main():
         serve()
     elif args.command == "sync":
         print(json.dumps(sync()))
+    elif args.command == "icons":
+        found = icons(retry=args.retry)
+        reload_picker()
+        print(json.dumps(found, ensure_ascii=False))
     elif args.command == "search":
         index = Index(keyring_read(), load_state())
         print(json.dumps(index.search(args.query, context_words(args.context), args.limit), ensure_ascii=False))
