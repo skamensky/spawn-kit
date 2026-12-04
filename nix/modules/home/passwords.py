@@ -6,6 +6,7 @@ search [QUERY] [--context TEXT] [--limit N]
                         print the ranked matches for QUERY as JSON (never the secrets themselves)
 show                    open the picker (the wrapper sends this straight over D-Bus)
 serve                   run the picker: a resident window that opens in a frame on Ctrl+Alt+P
+                        (a shortcut its KWin script registers)
 
 Nothing waits on the network: the picker reads the index from the keyring once, holds it in
 memory and redraws on each keystroke; sync runs on a timer and swaps the index in when it lands.
@@ -401,6 +402,10 @@ def record_pick(state, entry_id, query):
 # ---------------------------------------------------------------------------------------------
 # The resident picker.
 
+# KWin runs this for the whole session: it tells the picker which window is active, and it owns the
+# global shortcut, so the shortcut works the moment the picker first starts (a shortcut on a
+# launcher's .desktop action only takes effect after the next login).
+SHORTCUT = "Ctrl+Alt+P"
 CONTEXT_SCRIPT = """
 function report(w) {
     if (!w || w.resourceClass === "spawnkit-passwords" || w.desktopFileName === "spawnkit-passwords")
@@ -410,7 +415,10 @@ function report(w) {
 }
 workspace.windowActivated.connect(report);
 report(workspace.activeWindow);
-"""
+registerShortcut("spawnkit-passwords", "Passwords: open the picker", "%s", function () {
+    callDBus("tech.shmuel.passwords", "/passwords", "tech.shmuel.passwords", "Show");
+});
+""" % SHORTCUT
 
 
 def serve():
@@ -599,10 +607,13 @@ def serve():
     script = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "spawnkit-passwords-context.js"
     script.write_text(CONTEXT_SCRIPT)
 
-    def watch_kwin():
-        """Keep the active-window reporter loaded in KWin; it is gone after a KWin restart."""
+    def watch_kwin(fresh=False):
+        """Keep the KWin script loaded; it is gone after a KWin restart. With fresh, replace the
+        copy a previous picker loaded, so a new version takes over."""
         try:
             scripting = dbus.Interface(bus.get_object("org.kde.KWin", "/Scripting"), "org.kde.kwin.Scripting")
+            if fresh and scripting.isScriptLoaded(APP_ID):
+                scripting.unloadScript(APP_ID)
             if not scripting.isScriptLoaded(APP_ID):
                 scripting.loadScript(str(script), APP_ID, signature="ss")
                 scripting.start()
@@ -611,7 +622,7 @@ def serve():
 
     name = dbus.service.BusName(NAME, bus, do_not_queue=True)  # noqa: F841 (held for the process' life)
     Service(bus, PATH)
-    watch_kwin()
+    watch_kwin(fresh=True)
     QTimer.singleShot(0, picker.load)
     sys.exit(app.exec())
 

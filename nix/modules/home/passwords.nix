@@ -86,11 +86,6 @@ in
       categories = [ "Utility" ];
       settings.Keywords = "password;login;secret;key;token;";
     };
-    programs.plasma.hotkeys.commands.spawnkit-passwords = {
-      name = "Passwords";
-      key = "Ctrl+Alt+P";
-      command = "${passwords}/bin/spawnkit-passwords show";
-    };
     programs.plasma.window-rules = [
       {
         description = "Password picker";
