@@ -19,6 +19,7 @@
   personal.desktop.copyqShare = "${config.home.homeDirectory}/Shared/.copyq";
   # Shared clipboard with Personal Cloud on the phone, through the personal Supabase project.
   personal.desktop.clipboardSync = true;
+  personal.desktop.passwords = true;
   # Must match the running Ubuntu driver (/proc/driver/nvidia/version, nvidia_driver_package
   # in system.yml); update both after an Ubuntu driver upgrade.
   personal.desktop.nvidia = {

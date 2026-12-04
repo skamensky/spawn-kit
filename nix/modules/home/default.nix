@@ -21,6 +21,7 @@
     ./claude-sessions.nix
     ./desktop.nix
     ./clipboard-sync.nix
+    ./passwords.nix
     ./facebook.nix
     ./keyboard-remote.nix
     ./disk-usage.nix
