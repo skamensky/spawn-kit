@@ -1,7 +1,8 @@
 // The password picker (passwords.py serve): a search field over the ranked entries, on one card
 // in the middle of the screen. Enter types the password into the field the picker was opened
 // over, Shift+Enter the username; Ctrl+C only copies the password, Ctrl+O opens the site; Escape or
-// clicking elsewhere hides it. The window lives for the whole session and is
+// clicking elsewhere hides it. Ctrl+I swaps the list for every field of the selected entry:
+// Enter types the chosen field, Ctrl+C copies it, Ctrl+R shows the masked ones, Escape goes back. The window lives for the whole session and is
 // only hidden, so the next Ctrl+Alt+P shows it without loading anything.
 import QtQuick
 import QtQuick.Window
@@ -13,7 +14,11 @@ import Spawnkit
 Window {
     id: root
     width: 640
-    height: card.height + Theme.shadowPad * 2
+    // Fixed at the tallest the card gets (eight rows): KWin does not always follow a resize of a
+    // shown window, which clipped the list. The card shrinks inside it; the rest is transparent
+    // and a click there closes the picker like a click anywhere else.
+    height: Theme.shadowPad * 2 + Theme.s3 * 2 + searchRow.implicitHeight + 1 + 8 * 52
+            + footer.implicitHeight + column.spacing * 3
     visible: false
     color: "transparent"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
@@ -22,6 +27,24 @@ Window {
     property int current: 0
     readonly property var results: picker.results
     readonly property var selected: results.length > 0 ? results[Math.min(current, results.length - 1)] : null
+    // The details view: the entry it shows, its fields and which one is chosen.
+    property var detail: null
+    property var fields: []
+    property int fieldIndex: 0
+    property bool reveal: false
+
+    function openDetails() {
+        if (!selected) return
+        detail = selected
+        fields = picker.details(selected.id)
+        fieldIndex = 0
+        reveal = false
+    }
+    function useField(inject) {
+        if (!detail || fieldIndex >= fields.length) return
+        picker.pick(detail.id, fields[fieldIndex].label, inject)
+        root.hide()
+    }
 
     function pick(field, inject) {
         if (!selected || (field === "username" && !selected.username)) return
@@ -34,6 +57,7 @@ Window {
         function onShown() {
             field.text = ""
             root.current = 0
+            root.detail = null
             root.show()
             root.raise()
             root.requestActivate()
@@ -42,6 +66,11 @@ Window {
         function onResultsChanged() { root.current = 0; list.positionViewAtBeginning() }
     }
     onActiveChanged: if (!active && visible) hide()
+
+    MouseArea {
+        anchors.fill: parent
+        onClicked: root.hide()
+    }
 
     Rectangle {
         id: card
@@ -52,12 +81,15 @@ Window {
         border.color: Theme.edge
         border.width: 1
 
+        MouseArea { anchors.fill: parent } // a click on the card itself keeps it open
+
         ColumnLayout {
             id: column
             anchors { fill: parent; margins: Theme.s3 }
             spacing: Theme.s2
 
             RowLayout {
+                id: searchRow
                 Layout.fillWidth: true
                 Layout.leftMargin: Theme.s2
                 spacing: Theme.s3
@@ -75,10 +107,35 @@ Window {
                     font.pointSize: Theme.leadSize * 1.15
                     background: null
                     color: Theme.text
-                    onTextEdited: picker.search(text)
+                    onTextEdited: { root.detail = null; picker.search(text) }
                     Keys.onPressed: event => {
                         const ctrl = event.modifiers & Qt.ControlModifier
-                        if (event.key === Qt.Key_Down || (ctrl && event.key === Qt.Key_N)) {
+                        if (root.detail) {
+                            const last = root.fields.length - 1
+                            if (event.key === Qt.Key_Down || (ctrl && event.key === Qt.Key_N)) {
+                                root.fieldIndex = Math.min(root.fieldIndex + 1, last)
+                            } else if (event.key === Qt.Key_Up || (ctrl && event.key === Qt.Key_P)) {
+                                root.fieldIndex = Math.max(root.fieldIndex - 1, 0)
+                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                root.useField(true)
+                            } else if (ctrl && event.key === Qt.Key_C) {
+                                root.useField(false)
+                            } else if (ctrl && event.key === Qt.Key_R) {
+                                root.reveal = !root.reveal
+                            } else if (ctrl && event.key === Qt.Key_O) {
+                                if (root.detail.url) { picker.openSite(root.detail.id); root.hide() }
+                            } else if (event.key === Qt.Key_Escape || (ctrl && event.key === Qt.Key_I)) {
+                                root.detail = null
+                            } else {
+                                return
+                            }
+                            fieldList.positionViewAtIndex(root.fieldIndex, ListView.Contain)
+                            event.accepted = true
+                            return
+                        }
+                        if (ctrl && event.key === Qt.Key_I) {
+                            root.openDetails()
+                        } else if (event.key === Qt.Key_Down || (ctrl && event.key === Qt.Key_N)) {
                             root.current = Math.min(root.current + 1, root.results.length - 1)
                         } else if (event.key === Qt.Key_Up || (ctrl && event.key === Qt.Key_P)) {
                             root.current = Math.max(root.current - 1, 0)
@@ -111,7 +168,7 @@ Window {
             Text {
                 Layout.fillWidth: true
                 Layout.margins: Theme.s3
-                visible: picker.status.length > 0 || root.results.length === 0
+                visible: !root.detail && (picker.status.length > 0 || root.results.length === 0)
                 text: picker.status.length > 0 ? picker.status : "No match"
                 color: Theme.textTertiary
                 font.family: Theme.font
@@ -122,7 +179,7 @@ Window {
                 id: list
                 Layout.fillWidth: true
                 implicitHeight: Math.min(contentHeight, 8 * 52)
-                visible: root.results.length > 0
+                visible: !root.detail && root.results.length > 0
                 clip: true
                 model: root.results
                 currentIndex: root.current
@@ -209,10 +266,78 @@ Window {
                 }
             }
 
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: root.detail !== null
+                spacing: Theme.s1
+
+                Text {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Theme.s3
+                    text: root.detail ? root.detail.title : ""
+                    elide: Text.ElideRight
+                    color: Theme.text
+                    font.family: Theme.font
+                    font.pointSize: Theme.leadSize
+                    font.weight: Font.DemiBold
+                }
+                ListView {
+                    id: fieldList
+                    Layout.fillWidth: true
+                    implicitHeight: Math.min(contentHeight, 8 * 52 - 40)
+                    clip: true
+                    model: root.fields
+                    currentIndex: root.fieldIndex
+                    boundsBehavior: Flickable.StopAtBounds
+                    highlightMoveDuration: 0
+
+                    delegate: Rectangle {
+                        id: fieldRow
+                        required property var modelData
+                        required property int index
+                        width: ListView.view.width
+                        height: 40
+                        radius: Theme.radiusMd
+                        color: index === root.fieldIndex ? Theme.accentTint : fieldMouse.containsMouse ? Theme.hover : "transparent"
+
+                        MouseArea {
+                            id: fieldMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: { root.fieldIndex = fieldRow.index; root.useField(true) }
+                        }
+                        RowLayout {
+                            anchors { fill: parent; leftMargin: Theme.s3; rightMargin: Theme.s3 }
+                            spacing: Theme.s3
+                            Text {
+                                Layout.preferredWidth: 150
+                                text: fieldRow.modelData.label
+                                elide: Text.ElideRight
+                                color: Theme.textSecondary
+                                font.family: Theme.font
+                                font.pointSize: Theme.metaSize
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                readonly property bool masked: fieldRow.modelData.secret && !root.reveal
+                                text: masked ? "••••••••••" : fieldRow.modelData.value
+                                elide: Text.ElideRight
+                                color: Theme.text
+                                font.family: fieldRow.modelData.secret ? Theme.mono : Theme.font
+                                font.pointSize: Theme.base
+                            }
+                        }
+                    }
+                }
+            }
+
             Text {
+                id: footer
                 Layout.fillWidth: true
                 Layout.leftMargin: Theme.s2
-                text: "Enter type password   ⇧Enter type username   Ctrl+C copy   Ctrl+O open site   Esc close"
+                text: root.detail
+                      ? "Enter type field   Ctrl+C copy   Ctrl+R " + (root.reveal ? "hide" : "show") + " secrets   Esc back"
+                      : "Enter type password   ⇧Enter type username   Ctrl+I details   Ctrl+C copy   Ctrl+O open site"
                 color: Theme.textTertiary
                 font.family: Theme.font
                 font.pointSize: Theme.microSize

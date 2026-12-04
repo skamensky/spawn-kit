@@ -14,6 +14,9 @@ Secrets never touch the disk outside the keyring (gnome-keyring, encrypted with 
 password), never reach stdout, and go to the clipboard marked as a password, so CopyQ keeps
 them out of its history.
 
+Ctrl+I shows every field of the selected entry (secrets masked until Ctrl+R); there Enter types
+the selected field and Ctrl+C copies it.
+
 Enter types the pick into the field you were in: the picker hides, focus returns to that window,
 spawnkit-paste presses Ctrl+V there (Ctrl+Shift+V in a terminal), and PASTE_SECONDS later the
 clipboard holds what it held before. Pasting rather than typing keystrokes is right under any
@@ -63,6 +66,8 @@ HALF_LIFE_DAYS = 21
 
 # Leaves that are a credential on their own, outside a record with a password.
 LONE_SECRET = re.compile(r"(token|api_?key|secret|password|passphrase)$", re.I)
+# Fields the details view masks until Ctrl+R.
+SECRET_FIELD = re.compile(r"pass|pin|cvv|cvc|secret|token|key|answer|otp|ssn|account.?num|routing|card", re.I)
 # Top-level groups that only sort records; a record's name is what follows them.
 CATEGORIES = {"logins", "banks", "identity", "hosting"}
 # Rotating OAuth state, not something a person pastes.
@@ -148,6 +153,22 @@ def entries_from(document):
     return out
 
 
+def flat_fields(record, prefix=""):
+    """Every scalar in a record as [label, value], nested objects as "outer / inner"."""
+    out = []
+    for key, value in record.items():
+        label = f"{prefix}{key}"
+        if isinstance(value, dict):
+            out += flat_fields(value, label + " / ")
+        elif isinstance(value, list):
+            text = ", ".join(str(v) for v in value if not isinstance(v, (dict, list)))
+            if text:
+                out.append([label, text])
+        elif value not in (None, ""):
+            out.append([label, str(value)])
+    return out
+
+
 def record_entry(path, record):
     segments = [unescape(s) for s in path.strip("/").split("/")]
     url = str(record.get("url") or "")
@@ -159,7 +180,8 @@ def record_entry(path, record):
     title = title.replace("_", " ").replace("-", " ") if not host else title
     return {"id": path, "kind": "login", "title": title, "site": site, "host": host, "url": url,
             "username": username, "name": str(record.get("name") or ""), "group": segments[0],
-            "path": segments, "password": record["password"], "note": str(record.get("note") or "")}
+            "path": segments, "password": record["password"], "note": str(record.get("note") or ""),
+            "fields": flat_fields(record)}
 
 
 def lone_entry(path, key, value):
@@ -167,7 +189,7 @@ def lone_entry(path, key, value):
     owner = " ".join(segments[:-1]).replace("_", " ").replace("-", " ")
     return {"id": path, "kind": "key", "title": f"{owner} {key}".strip(), "site": segments[0], "host": "",
             "url": "", "username": "", "name": key, "group": segments[0], "path": segments,
-            "password": value, "note": ""}
+            "password": value, "note": "", "fields": [[key, value]]}
 
 
 def keyring():
@@ -518,17 +540,36 @@ def serve():
             self.query = query
             self._queue("search", query, self.context)
 
+        @Slot(str, result="QVariantList")
+        def details(self, entry_id):
+            """Every field of the entry for the details view, secrets included (they stay in
+            this process); the view masks those marked secret."""
+            entry = self.index.by_id.get(entry_id)
+            if entry is None:
+                return []
+            return [{"label": label, "value": value, "secret": bool(SECRET_FIELD.search(label))}
+                    for label, value in entry["fields"]]
+
         @Slot(str, str, bool)
         def pick(self, entry_id, field, inject):
-            """Copy the password or username; with inject, paste it into the window the picker
-            was opened over, then put back what the clipboard held."""
+            """Copy the password, the username or any field the details view lists by its label;
+            with inject, paste it into the window the picker was opened over, then put back what
+            the clipboard held."""
             entry = self.index.by_id.get(entry_id)
             if entry is None:
                 return
+            if field == "password":
+                text, secret = entry["password"], True
+            elif field == "username":
+                text, secret = entry["username"], False
+            else:
+                text = next((v for label, v in entry["fields"] if label == field), None)
+                if text is None:
+                    return
+                secret = bool(SECRET_FIELD.search(field))
             # Read while the picker still has focus: Wayland gives the clipboard only to it.
             before = QGuiApplication.clipboard().text() if inject else None
-            text = entry["password"] if field == "password" else entry["username"]
-            self.put(text, field == "password")
+            self.put(text, secret)
             if inject:
                 self.clear_timer.stop()
                 self.copied = text
