@@ -69,6 +69,8 @@ It disables `ssh.socket` before touching listeners: rewriting a live socket make
 systemd lose the inherited sshd, whose old listener then survives restarts until
 reboot. After the restart it fails if sshd listens anywhere undeclared. Playbooks
 use `force_handlers`, so a later failure cannot drop a notified restart.
+sshd accepts only hybrid post-quantum key exchange (`mlkem768x25519-sha256`,
+`sntrup761x25519-sha512`), so a client needs OpenSSH 9.0 or newer.
 Existing cloud access is not replaced by an assumed configuration.
 
 ## Roles and state

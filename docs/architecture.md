@@ -78,7 +78,7 @@ service is needed. Detailed lifecycle and failure behavior: [Windows VM](windows
 | `/etc/spawnkit/windows-definition.json` | Inputs used for explicit VM definition |
 | `/etc/spawnkit/windows.xml`, `network.xml` | Rendered desired libvirt definitions |
 | `/etc/default/grub.d/90-spawnkit-iommu.cfg` | IOMMU boot prerequisite |
-| `/etc/ssh/sshd_config.d/00-spawnkit.conf` | Key-only SSH port and explicit listeners |
+| `/etc/ssh/sshd_config.d/00-spawnkit.conf` | Key-only SSH port, explicit listeners and post-quantum-only key exchange |
 | `/etc/sysctl.d/60-spawnkit-ssh.conf`, `/etc/systemd/system/ssh.service.d/50-spawnkit.conf` | Let sshd bind tailnet listeners before tailscaled assigns them at boot |
 | `/etc/tmpfiles.d/spawnkit-looking-glass.conf` | Shared-memory permissions |
 | `/dev/shm/spawnkit-windows` | Volatile Looking Glass frame memory |
