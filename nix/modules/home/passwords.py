@@ -14,8 +14,9 @@ Secrets never touch the disk outside the keyring (gnome-keyring, encrypted with 
 password), never reach stdout, and go to the clipboard marked as a password, so CopyQ keeps
 them out of its history.
 
-Ctrl+I shows every field of the selected entry (secrets masked until Ctrl+R); there Enter types
-the selected field and Ctrl+C copies it.
+A second card beside the list shows every field of the highlighted entry and follows the
+highlight (secrets masked until Ctrl+R); Tab moves into it, where Enter types the chosen field
+and Ctrl+C copies it.
 
 Enter types the pick into the field you were in: the picker hides, focus returns to that window,
 spawnkit-paste presses Ctrl+V there (Ctrl+Shift+V in a terminal), and PASTE_SECONDS later the

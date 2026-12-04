@@ -1,9 +1,11 @@
-// The password picker (passwords.py serve): a search field over the ranked entries, on one card
-// in the middle of the screen. Enter types the password into the field the picker was opened
-// over, Shift+Enter the username; Ctrl+C only copies the password, Ctrl+O opens the site; Escape or
-// clicking elsewhere hides it. Ctrl+I swaps the list for every field of the selected entry:
-// Enter types the chosen field, Ctrl+C copies it, Ctrl+R shows the masked ones, Escape goes back. The window lives for the whole session and is
-// only hidden, so the next Ctrl+Alt+P shows it without loading anything.
+// The password picker (passwords.py serve): a search field over the ranked entries on one card,
+// and beside it a second card with every field of the highlighted entry, following the highlight.
+// Enter types the password into the field the picker was opened over, Shift+Enter the username;
+// Ctrl+C only copies the password, Ctrl+O opens the site. Tab moves into the fields: there
+// Up/Down choose one, Enter types it, Ctrl+C copies it and Tab or Escape returns to the list.
+// Ctrl+R shows the masked fields. Escape or clicking elsewhere hides the picker. The window lives
+// for the whole session and is only hidden, so the next Ctrl+Alt+P shows it without loading
+// anything.
 import QtQuick
 import QtQuick.Window
 import QtQuick.Layouts
@@ -13,10 +15,12 @@ import Spawnkit
 
 Window {
     id: root
-    width: 640
-    // Fixed at the tallest the card gets (eight rows): KWin does not always follow a resize of a
-    // shown window, which clipped the list. The card shrinks inside it; the rest is transparent
+    readonly property int listWidth: 640
+    readonly property int detailWidth: 440
+    // Fixed at the tallest the cards get (eight rows): KWin does not always follow a resize of a
+    // shown window, which clipped the list. The cards shrink inside it; the rest is transparent
     // and a click there closes the picker like a click anywhere else.
+    width: Theme.shadowPad * 2 + listWidth + detailWidth
     height: Theme.shadowPad * 2 + Theme.s3 * 2 + searchRow.implicitHeight + 1 + 8 * 52
             + footer.implicitHeight + column.spacing * 3
     visible: false
@@ -27,28 +31,25 @@ Window {
     property int current: 0
     readonly property var results: picker.results
     readonly property var selected: results.length > 0 ? results[Math.min(current, results.length - 1)] : null
-    // The details view: the entry it shows, its fields and which one is chosen.
-    property var detail: null
+    // The highlighted entry's fields; fieldIndex is -1 until Tab moves into them.
     property var fields: []
-    property int fieldIndex: 0
+    property int fieldIndex: -1
     property bool reveal: false
+    readonly property bool inFields: fieldIndex >= 0
 
-    function openDetails() {
-        if (!selected) return
-        detail = selected
-        fields = picker.details(selected.id)
-        fieldIndex = 0
-        reveal = false
-    }
-    function useField(inject) {
-        if (!detail || fieldIndex >= fields.length) return
-        picker.pick(detail.id, fields[fieldIndex].label, inject)
-        root.hide()
+    onSelectedChanged: {
+        fields = selected ? picker.details(selected.id) : []
+        fieldIndex = -1
     }
 
     function pick(field, inject) {
         if (!selected || (field === "username" && !selected.username)) return
         picker.pick(selected.id, field, inject)
+        root.hide()
+    }
+    function useField(inject) {
+        if (!selected || fieldIndex < 0 || fieldIndex >= fields.length) return
+        picker.pick(selected.id, fields[fieldIndex].label, inject)
         root.hide()
     }
 
@@ -57,24 +58,33 @@ Window {
         function onShown() {
             field.text = ""
             root.current = 0
-            root.detail = null
+            root.fieldIndex = -1
+            root.reveal = false
             root.show()
             root.raise()
             root.requestActivate()
             field.forceActiveFocus()
         }
-        function onResultsChanged() { root.current = 0; list.positionViewAtBeginning() }
+        function onResultsChanged() {
+            root.current = 0
+            list.positionViewAtBeginning()
+            // The same entry may stay on top with new fields after a sync.
+            root.fields = root.selected ? picker.details(root.selected.id) : []
+        }
     }
     onActiveChanged: if (!active && visible) hide()
 
     MouseArea {
+        z: -2 // under both cards
         anchors.fill: parent
         onClicked: root.hide()
     }
 
     Rectangle {
         id: card
-        anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.shadowPad }
+        x: Theme.shadowPad
+        y: Theme.shadowPad
+        width: root.listWidth
         height: column.implicitHeight + Theme.s3 * 2
         radius: Theme.radiusCard
         color: Theme.surface
@@ -107,34 +117,35 @@ Window {
                     font.pointSize: Theme.leadSize * 1.15
                     background: null
                     color: Theme.text
-                    onTextEdited: { root.detail = null; picker.search(text) }
+                    onTextEdited: { root.fieldIndex = -1; picker.search(text) }
                     Keys.onPressed: event => {
                         const ctrl = event.modifiers & Qt.ControlModifier
-                        if (root.detail) {
-                            const last = root.fields.length - 1
+                        if (ctrl && event.key === Qt.Key_R) {
+                            root.reveal = !root.reveal
+                            event.accepted = true
+                            return
+                        }
+                        if (root.inFields) {
                             if (event.key === Qt.Key_Down || (ctrl && event.key === Qt.Key_N)) {
-                                root.fieldIndex = Math.min(root.fieldIndex + 1, last)
+                                root.fieldIndex = Math.min(root.fieldIndex + 1, root.fields.length - 1)
                             } else if (event.key === Qt.Key_Up || (ctrl && event.key === Qt.Key_P)) {
                                 root.fieldIndex = Math.max(root.fieldIndex - 1, 0)
                             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                                 root.useField(true)
                             } else if (ctrl && event.key === Qt.Key_C) {
                                 root.useField(false)
-                            } else if (ctrl && event.key === Qt.Key_R) {
-                                root.reveal = !root.reveal
-                            } else if (ctrl && event.key === Qt.Key_O) {
-                                if (root.detail.url) { picker.openSite(root.detail.id); root.hide() }
-                            } else if (event.key === Qt.Key_Escape || (ctrl && event.key === Qt.Key_I)) {
-                                root.detail = null
+                            } else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab
+                                       || event.key === Qt.Key_Escape) {
+                                root.fieldIndex = -1
                             } else {
                                 return
                             }
-                            fieldList.positionViewAtIndex(root.fieldIndex, ListView.Contain)
+                            if (root.inFields) fieldList.positionViewAtIndex(root.fieldIndex, ListView.Contain)
                             event.accepted = true
                             return
                         }
-                        if (ctrl && event.key === Qt.Key_I) {
-                            root.openDetails()
+                        if (event.key === Qt.Key_Tab) {
+                            if (root.fields.length > 0) root.fieldIndex = 0
                         } else if (event.key === Qt.Key_Down || (ctrl && event.key === Qt.Key_N)) {
                             root.current = Math.min(root.current + 1, root.results.length - 1)
                         } else if (event.key === Qt.Key_Up || (ctrl && event.key === Qt.Key_P)) {
@@ -168,7 +179,7 @@ Window {
             Text {
                 Layout.fillWidth: true
                 Layout.margins: Theme.s3
-                visible: !root.detail && (picker.status.length > 0 || root.results.length === 0)
+                visible: picker.status.length > 0 || root.results.length === 0
                 text: picker.status.length > 0 ? picker.status : "No match"
                 color: Theme.textTertiary
                 font.family: Theme.font
@@ -179,7 +190,7 @@ Window {
                 id: list
                 Layout.fillWidth: true
                 implicitHeight: Math.min(contentHeight, 8 * 52)
-                visible: !root.detail && root.results.length > 0
+                visible: root.results.length > 0
                 clip: true
                 model: root.results
                 currentIndex: root.current
@@ -194,7 +205,8 @@ Window {
                     width: ListView.view.width
                     height: 52
                     radius: Theme.radiusMd
-                    color: active ? Theme.accentTint : mouse.containsMouse ? Theme.hover : "transparent"
+                    color: active ? (root.inFields ? Theme.hover : Theme.accentTint)
+                                  : mouse.containsMouse ? Theme.hover : "transparent"
 
                     MouseArea {
                         id: mouse
@@ -266,81 +278,120 @@ Window {
                 }
             }
 
-            ColumnLayout {
+            Text {
+                id: footer
                 Layout.fillWidth: true
-                visible: root.detail !== null
-                spacing: Theme.s1
+                Layout.leftMargin: Theme.s2
+                text: root.inFields
+                      ? "Enter type field   Ctrl+C copy field   Tab back to list"
+                      : "Enter type password   ⇧Enter username   Tab fields   Ctrl+C copy   Ctrl+O open site"
+                elide: Text.ElideRight
+                color: Theme.textTertiary
+                font.family: Theme.font
+                font.pointSize: Theme.microSize
+            }
+        }
+    }
 
+    // Every field of the highlighted entry, level with its row. It slides out from under the
+    // list card's right edge (z below it), so the two read as one shape joined by the card's
+    // border rather than two windows.
+    Rectangle {
+        id: details
+        z: -1
+        visible: root.selected !== null && root.fields.length > 0
+        x: card.x + card.width - Theme.radiusCard
+        // Level with the highlighted row, kept inside the window.
+        y: {
+            const row = list.currentItem
+            const top = row ? card.y + Theme.s3 + list.y + row.y - list.contentY - Theme.s3 : Theme.shadowPad
+            return Math.max(Theme.shadowPad, Math.min(top, root.height - Theme.shadowPad - height))
+        }
+        width: root.detailWidth + Theme.radiusCard
+        height: detailColumn.implicitHeight + Theme.s3 * 2
+        radius: Theme.radiusCard
+        color: Theme.surface
+        border.color: root.inFields ? Theme.accent : Theme.edge
+        border.width: 1
+
+        MouseArea { anchors.fill: parent }
+
+        ColumnLayout {
+            id: detailColumn
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.s3
+                      leftMargin: Theme.radiusCard + Theme.s1 }
+            spacing: Theme.s1
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: Theme.s3
+                Layout.rightMargin: Theme.s3
+                Layout.bottomMargin: Theme.s1
                 Text {
                     Layout.fillWidth: true
-                    Layout.leftMargin: Theme.s3
-                    text: root.detail ? root.detail.title : ""
+                    text: root.selected ? root.selected.title : ""
                     elide: Text.ElideRight
                     color: Theme.text
                     font.family: Theme.font
                     font.pointSize: Theme.leadSize
                     font.weight: Font.DemiBold
                 }
-                ListView {
-                    id: fieldList
-                    Layout.fillWidth: true
-                    implicitHeight: Math.min(contentHeight, 8 * 52 - 40)
-                    clip: true
-                    model: root.fields
-                    currentIndex: root.fieldIndex
-                    boundsBehavior: Flickable.StopAtBounds
-                    highlightMoveDuration: 0
-
-                    delegate: Rectangle {
-                        id: fieldRow
-                        required property var modelData
-                        required property int index
-                        width: ListView.view.width
-                        height: 40
-                        radius: Theme.radiusMd
-                        color: index === root.fieldIndex ? Theme.accentTint : fieldMouse.containsMouse ? Theme.hover : "transparent"
-
-                        MouseArea {
-                            id: fieldMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            onClicked: { root.fieldIndex = fieldRow.index; root.useField(true) }
-                        }
-                        RowLayout {
-                            anchors { fill: parent; leftMargin: Theme.s3; rightMargin: Theme.s3 }
-                            spacing: Theme.s3
-                            Text {
-                                Layout.preferredWidth: 150
-                                text: fieldRow.modelData.label
-                                elide: Text.ElideRight
-                                color: Theme.textSecondary
-                                font.family: Theme.font
-                                font.pointSize: Theme.metaSize
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                readonly property bool masked: fieldRow.modelData.secret && !root.reveal
-                                text: masked ? "••••••••••" : fieldRow.modelData.value
-                                elide: Text.ElideRight
-                                color: Theme.text
-                                font.family: fieldRow.modelData.secret ? Theme.mono : Theme.font
-                                font.pointSize: Theme.base
-                            }
-                        }
-                    }
+                Text {
+                    text: "Ctrl+R " + (root.reveal ? "hide" : "show")
+                    color: Theme.textTertiary
+                    font.family: Theme.mono
+                    font.pointSize: Theme.microSize
                 }
             }
 
-            Text {
-                id: footer
+            ListView {
+                id: fieldList
                 Layout.fillWidth: true
-                Layout.leftMargin: Theme.s2
-                text: root.detail
-                      ? "Enter type field   Ctrl+C copy   Ctrl+R " + (root.reveal ? "hide" : "show") + " secrets   Esc back"
-                      : "Enter type password   ⇧Enter type username   Ctrl+I details   Ctrl+C copy   Ctrl+O open site"
-                color: Theme.textTertiary
-                font.family: Theme.font
-                font.pointSize: Theme.microSize
+                implicitHeight: Math.min(contentHeight, 8 * 52)
+                clip: true
+                model: root.fields
+                currentIndex: root.fieldIndex
+                boundsBehavior: Flickable.StopAtBounds
+                highlightMoveDuration: 0
+
+                delegate: Rectangle {
+                    id: fieldRow
+                    required property var modelData
+                    required property int index
+                    width: ListView.view.width
+                    height: 40
+                    radius: Theme.radiusMd
+                    color: index === root.fieldIndex ? Theme.accentTint
+                         : fieldMouse.containsMouse ? Theme.hover : "transparent"
+
+                    MouseArea {
+                        id: fieldMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: { root.fieldIndex = fieldRow.index; root.useField(true) }
+                    }
+                    RowLayout {
+                        anchors { fill: parent; leftMargin: Theme.s3; rightMargin: Theme.s3 }
+                        spacing: Theme.s3
+                        Text {
+                            Layout.preferredWidth: 120
+                            text: fieldRow.modelData.label
+                            elide: Text.ElideRight
+                            color: Theme.textSecondary
+                            font.family: Theme.font
+                            font.pointSize: Theme.metaSize
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            readonly property bool masked: fieldRow.modelData.secret && !root.reveal
+                            text: masked ? "••••••••••" : fieldRow.modelData.value
+                            elide: Text.ElideRight
+                            color: Theme.text
+                            font.family: fieldRow.modelData.secret ? Theme.mono : Theme.font
+                            font.pointSize: Theme.base
+                        }
+                    }
+                }
             }
         }
     }
