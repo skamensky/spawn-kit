@@ -6,6 +6,10 @@ nvidia_prime: on-demand
 # 550 is retired (Ubuntu's 550 package now depends on 580). Pin the 580 long-term branch
 # instead of following ubuntu-drivers' "recommended" newer branch.
 nvidia_driver_package: nvidia-driver-580
+# On 2026-12-05 an unattended upgrade replaced the NVIDIA libraries under the loaded kernel
+# module, which left the GPU unusable until a reboot and stopped a two-day render mid-run.
+# Updates are installed by hand here.
+unattended_upgrades: false
 # GNOME 50 (Ubuntu 26.04) has no Xorg session, so GDM must offer Wayland.
 desktop_session: wayland
 # Trial (migration D7); GNOME stays installed as the fallback session.

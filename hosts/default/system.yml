@@ -6,6 +6,9 @@ base_packages: [ca-certificates, python3-apt, build-essential, pkg-config, libss
   zlib1g-dev, libbz2-dev, liblzma-dev, libreadline-dev, libsqlite3-dev, libpq-dev]
 # Profile-specific Ubuntu packages, installed in addition to base_packages.
 host_packages: []
+# Ubuntu's unattended-upgrades: false stops apt from installing anything by itself; updates
+# happen only when run by hand.
+unattended_upgrades: true
 docker: false
 tailscale: false
 ssh: false

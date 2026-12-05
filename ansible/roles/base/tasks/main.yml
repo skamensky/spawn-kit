@@ -10,6 +10,24 @@
     update_cache: true
     cache_valid_time: 3600
   when: not ansible_check_mode
+# Sorts after Ubuntu's 20auto-upgrades, so these values win; removed, Ubuntu's own apply again.
+- name: Turn off unattended upgrades
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/99spawnkit-no-auto-upgrades
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      // Managed by Spawnkit (ansible/roles/base): updates are installed by hand on this host.
+      APT::Periodic::Unattended-Upgrade "0";
+      APT::Periodic::Download-Upgradeable-Packages "0";
+      APT::Periodic::AutocleanInterval "0";
+  when: not cfg.unattended_upgrades
+- name: Leave unattended upgrades to Ubuntu's settings
+  ansible.builtin.file:
+    path: /etc/apt/apt.conf.d/99spawnkit-no-auto-upgrades
+    state: absent
+  when: cfg.unattended_upgrades
 # Untrusted users cannot add substituters, so the daemon trusts the cache of the
 # llm-agents flake input (Claude Code, Codex) here; otherwise Codex compiles locally.
 - name: Use the llm-agents binary cache in the Nix daemon
