@@ -13,7 +13,7 @@ machine has not been applied or enrolled.
 
 For migration and data preservation, use the [complete Ubuntu migration
 guide](ubuntu-migration.md). For file ownership and system services, see
-[architecture](architecture.md). This guide describes the thirteen everyday
+[architecture](architecture.md). This guide describes the fourteen everyday
 workflows and where each change belongs.
 
 ## 1 First startup on a new machine
@@ -469,3 +469,22 @@ Glass, Citrix and Webex; the vendor `.deb` packages are the most likely to break
 On Wayland, also check that `vm-start` does not name `gnome-shell` as an RTX
 holder, that Looking Glass still releases input on ungrab and that CopyQ
 records copies.
+
+## 14 Run something once at the next boot
+
+`spawnkit-next-boot` (base role) queues a command that runs once, as root, at the
+next boot: after the local file systems and before the login screen, without the
+network. Use it to undo a temporary change that a reboot should end, for example a
+driver held back until the loaded kernel module changes.
+
+```bash
+sudo spawnkit-next-boot add restore-driver --description "why" --script ./restore.sh
+sudo spawnkit-next-boot add note -- /usr/bin/logger "rebooted"
+spawnkit-next-boot list --json
+sudo spawnkit-next-boot remove 0002-note
+spawnkit-next-boot history --json
+```
+
+A task leaves the queue before it starts, so a failing or hanging task never runs
+twice; its exit status stays in `history` and its output in
+`/var/lib/spawnkit/next-boot/history/<id>/log` and `journalctl -u spawnkit-next-boot`.

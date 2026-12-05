@@ -172,6 +172,48 @@
     state: started
     daemon_reload: true
   when: not ansible_check_mode
+# `spawnkit-next-boot add` queues a command to run once, as root, at the next boot: after the
+# local file systems, before the login screen, without the network (see next-boot.py).
+- name: Install the next-boot task runner
+  ansible.builtin.copy:
+    src: next-boot.py
+    dest: /usr/local/libexec/spawnkit/next-boot.py
+    owner: root
+    group: root
+    mode: '0755'
+- name: Put the next-boot task runner on the administrator's path
+  ansible.builtin.file:
+    src: /usr/local/libexec/spawnkit/next-boot.py
+    dest: /usr/local/sbin/spawnkit-next-boot
+    state: link
+    force: true
+- name: Run queued next-boot tasks early in each boot
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/spawnkit-next-boot.service
+    content: |
+      [Unit]
+      Description=Run tasks queued for this boot (Spawnkit)
+      After=local-fs.target
+      Before=display-manager.service systemd-user-sessions.service
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/libexec/spawnkit/next-boot.py run
+      # A task may rebuild kernel modules; the login screen waits for it.
+      TimeoutStartSec=infinity
+
+      [Install]
+      WantedBy=multi-user.target
+    owner: root
+    group: root
+    mode: '0644'
+  register: next_boot_unit
+- name: Enable the next-boot task runner
+  ansible.builtin.systemd_service:
+    name: spawnkit-next-boot.service
+    enabled: true
+    daemon_reload: "{{ next_boot_unit is changed }}"
+  when: not ansible_check_mode
 # Cheap USB microphones often time out when resuming from runtime suspend (a likely, not
 # confirmed, trigger of the NexiGo wedge); keeping USB audio devices powered avoids that path.
 - name: Keep USB audio devices out of runtime suspend

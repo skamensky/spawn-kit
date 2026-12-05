@@ -22,6 +22,7 @@ def module(name, path):
     return result
 
 host = module('host_state', 'ansible/roles/base/files/host-state.py')
+next_boot = module('next_boot', 'ansible/roles/base/files/next-boot.py')
 guard = module('gpu_guard', 'ansible/roles/gpu_handoff/files/gpu-guard.py')
 cli = module('host_config', 'scripts/host-config.py')
 
@@ -269,6 +270,33 @@ class HostPersistence(unittest.TestCase):
             with patch.object(host, 'command', side_effect=answers):
                 with self.assertRaisesRegex(RuntimeError, 'Shut the VM down'):
                     host.define_windows(cfg, xml, root)
+
+
+class NextBoot(unittest.TestCase):
+    def test_tasks_run_once_in_order_and_keep_their_logs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            script = state / 'job.sh'
+            script.write_text('#!/bin/sh\necho from-script\nexit 3\n')
+            next_boot.add(state, 'first', ['/bin/echo', 'hello'])
+            next_boot.add(state, 'second', script=script)
+            dropped = next_boot.add(state, 'third', ['/bin/true'])
+            next_boot.remove(state, dropped['id'])
+            self.assertEqual([t['name'] for t in next_boot.queued(state)], ['first', 'second'])
+            self.assertEqual(next_boot.run(state), 1)
+            self.assertEqual(next_boot.queued(state), [])
+            ran = next_boot.history(state)
+            self.assertEqual([(t['name'], t['status']) for t in ran], [('first', 0), ('second', 3)])
+            self.assertEqual((state / 'history' / ran[1]['id'] / 'log').read_text(), 'from-script\n')
+            self.assertEqual(next_boot.run(state), 0)
+            self.assertEqual(len(next_boot.history(state)), 2)
+
+    def test_rejects_ambiguous_tasks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                next_boot.add(Path(tmp), 'Bad Name', ['/bin/true'])
+            with self.assertRaises(ValueError):
+                next_boot.add(Path(tmp), 'empty')
 
 
 class Selection(unittest.TestCase):
