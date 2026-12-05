@@ -277,16 +277,17 @@ class NextBoot(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp)
             script = state / 'job.sh'
-            script.write_text('#!/bin/sh\necho from-script\nexit 3\n')
-            next_boot.add(state, 'first', ['/bin/echo', 'hello'])
+            script.write_text(f'#!{sys.executable}\nprint("from-script")\nraise SystemExit(3)\n')
+            next_boot.add(state, 'first', [sys.executable, '-c', 'print(1)'])
             next_boot.add(state, 'second', script=script)
-            dropped = next_boot.add(state, 'third', ['/bin/true'])
+            dropped = next_boot.add(state, 'third', [sys.executable, '-c', ''])
             next_boot.remove(state, dropped['id'])
             self.assertEqual([t['name'] for t in next_boot.queued(state)], ['first', 'second'])
             self.assertEqual(next_boot.run(state), 1)
             self.assertEqual(next_boot.queued(state), [])
             ran = next_boot.history(state)
-            self.assertEqual([(t['name'], t['status']) for t in ran], [('first', 0), ('second', 3)])
+            self.assertEqual([(t['name'], t['status'], t['agent']) for t in ran],
+                             [('first', 0, 'none'), ('second', 3, 'pending')])
             self.assertEqual((state / 'history' / ran[1]['id'] / 'log').read_text(), 'from-script\n')
             self.assertEqual(next_boot.run(state), 0)
             self.assertEqual(len(next_boot.history(state)), 2)
@@ -305,9 +306,36 @@ class NextBoot(unittest.TestCase):
     def test_rejects_ambiguous_tasks(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):
-                next_boot.add(Path(tmp), 'Bad Name', ['/bin/true'])
+                next_boot.add(Path(tmp), 'Bad Name', [sys.executable, '-c', ''])
             with self.assertRaises(ValueError):
                 next_boot.add(Path(tmp), 'empty')
+            with self.assertRaises(ValueError):
+                next_boot.add(Path(tmp), 'both', [sys.executable, '-c', ''], script=Path(sys.executable))
+
+    def test_specs_and_failures_wait_for_an_agent_until_resolved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            spec = state / 'spec.md'
+            spec.write_text('# Check the GPU\n')
+            next_boot.add(state, 'quiet', [sys.executable, '-c', ''])
+            next_boot.add(state, 'checked', [sys.executable, '-c', ''], spec=spec)
+            next_boot.add(state, 'agent-only', spec=spec)
+            next_boot.add(state, 'broken', [sys.executable, '-c', 'raise SystemExit(1)'])
+            self.assertIsNone(next_boot.agent_prompt(state))
+            next_boot.run(state)
+            waiting = next_boot.agent_queue(state)
+            self.assertEqual([(t['name'], t['status']) for t in waiting],
+                             [('checked', 0), ('agent-only', None), ('broken', 1)])
+            self.assertEqual(Path(waiting[1]['spec_file']).read_text(), '# Check the GPU\n')
+            self.assertIsNone(waiting[1]['log_file'])
+            prompt = next_boot.agent_prompt(state)
+            self.assertIn(waiting[2]['log_file'], prompt)
+            self.assertIn('spec only', prompt)
+            for task in waiting:
+                next_boot.resolve(state, task['id'], 'done')
+            self.assertIsNone(next_boot.agent_prompt(state))
+            with self.assertRaises(ValueError):
+                next_boot.resolve(state, waiting[0]['id'])
 
 
 class Selection(unittest.TestCase):

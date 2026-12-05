@@ -1,15 +1,23 @@
 #!/usr/bin/python3 -I
-"""spawnkit-next-boot: commands queued now that run once, as root, early in the next boot.
+"""spawnkit-next-boot: tasks queued now for the next boot, as commands, specs for an agent, or both.
 
-  spawnkit-next-boot add NAME [--description TEXT] [--script FILE | -- COMMAND ARGS...]
+  spawnkit-next-boot add NAME [--description TEXT] [--spec FILE.md] [--script FILE | -- COMMAND ARGS...]
   spawnkit-next-boot list [--json]          queued tasks, in the order they will run
   spawnkit-next-boot remove ID              drop a queued task
-  spawnkit-next-boot history [--json]       tasks already run, with exit status and log
+  spawnkit-next-boot history [--json]       tasks already run, with exit status, log and agent state
   spawnkit-next-boot run                    run the queue now (spawnkit-next-boot.service at boot)
+  spawnkit-next-boot agent-queue [--json]   run tasks waiting for an agent
+  spawnkit-next-boot agent-prompt           the first message for that agent; exit 1 when none waits
+  spawnkit-next-boot resolve ID [--note TEXT] [--unresolved]   record the agent's outcome
 
-The service starts after the local file systems and before the login screen, so a task runs
-before any desktop session, without the network. Each task leaves the queue before it starts,
-so one that fails or hangs the boot is never repeated; its log and status stay in the history.
+A command runs once, as root, after the local file systems and before the login screen, without
+the network. Each task leaves the queue before it starts, so one that fails or hangs the boot is
+never repeated; its log and status stay in the history.
+
+A spec is Markdown for an agent: the goal, how to verify it, and what to do when the command
+failed. After login, spawnkit-next-boot-agent.service (Home Manager) opens the Spawnkit Agent on
+every task that has a spec or whose command failed, until the agent resolves it. A task can be a
+spec alone, for work that needs the network, a session or judgment.
 """
 import argparse
 import datetime
@@ -51,11 +59,13 @@ def history(state):
     return [read(d) for d in sorted(root.iterdir())] if root.is_dir() else []
 
 
-def add(state, name, command=None, script=None, description=""):
+def add(state, name, command=None, script=None, description="", spec=None):
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
         raise ValueError("NAME is lower-case letters, digits and hyphens")
-    if bool(command) == bool(script):
-        raise ValueError("give either --script FILE or -- COMMAND")
+    if command and script:
+        raise ValueError("give --script FILE or -- COMMAND, not both")
+    if not (command or script or spec):
+        raise ValueError("give a command (--script FILE or -- COMMAND), a --spec FILE.md, or both")
     root = queue_dir(state)
     root.mkdir(parents=True, exist_ok=True)
     # The sequence number keeps tasks in the order they were added.
@@ -65,9 +75,12 @@ def add(state, name, command=None, script=None, description=""):
     if script:
         shutil.copyfile(script, task / "script")
         (task / "script").chmod(0o700)
+        command = ["./script"]
+    if spec:
+        shutil.copyfile(spec, task / "spec.md")
     (task / "task.json").write_text(json.dumps(
-        {"name": name, "description": description, "command": command or ["./script"], "added": now()},
-        indent=2) + "\n")
+        {"name": name, "description": description, "command": command or None, "spec": bool(spec),
+         "added": now()}, indent=2) + "\n")
     return read(task)
 
 
@@ -87,23 +100,72 @@ def run(state):
         done = runs / f"{datetime.datetime.now():%Y%m%dT%H%M%S}-{task['id']}"
         # Out of the queue before it starts: a task that hangs or reboots the machine runs only once.
         (queue_dir(state) / task["id"]).rename(done)
-        command = task["command"]
-        started = now()
-        print(f"spawnkit-next-boot: {task['id']}: {' '.join(command)}", flush=True)
-        with open(done / "log", "w") as log:
-            try:
-                status = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                        cwd=done).returncode
-            except OSError as error:
-                log.write(f"{error}\n")
-                status = 127
-        result = {"started": started, "finished": now(), "status": status}
-        (done / "task.json").write_text(json.dumps(read(done) | result, indent=2) + "\n")
-        print(f"spawnkit-next-boot: {task['id']}: exit {status}", flush=True)
-        failures += status != 0
-    for old in sorted(runs.iterdir())[:-HISTORY_KEPT]:
+        command, status, started = task["command"], None, now()
+        if command:
+            print(f"spawnkit-next-boot: {task['id']}: {' '.join(command)}", flush=True)
+            with open(done / "log", "w") as log:
+                try:
+                    status = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=log,
+                                            stderr=subprocess.STDOUT, cwd=done).returncode
+                except OSError as error:
+                    log.write(f"{error}\n")
+                    status = 127
+            print(f"spawnkit-next-boot: {task['id']}: exit {status}", flush=True)
+            failures += status != 0
+        agent = "pending" if task.get("spec") or status else "none"
+        result = {"started": started, "finished": now(), "status": status, "agent": agent}
+        update(done, result)
+    # Work still waiting for an agent is never pruned.
+    finished = [d for d in sorted(runs.iterdir()) if read(d).get("agent") != "pending"]
+    for old in finished[:-HISTORY_KEPT]:
         shutil.rmtree(old)
     return failures
+
+
+def update(task_dir, fields):
+    (task_dir / "task.json").write_text(json.dumps(
+        {k: v for k, v in (read(task_dir) | fields).items() if k != "id"}, indent=2) + "\n")
+
+
+def agent_queue(state):
+    """Run tasks that wait for an agent, with the paths it reads."""
+    waiting = []
+    for task in history(state):
+        if task.get("agent") != "pending":
+            continue
+        where = history_dir(state) / task["id"]
+        waiting.append(task | {"directory": str(where),
+                               "spec_file": str(where / "spec.md") if task.get("spec") else None,
+                               "log_file": str(where / "log") if task["command"] else None})
+    return waiting
+
+
+def agent_prompt(state):
+    waiting = agent_queue(state)
+    if not waiting:
+        return None
+    lines = ["Tasks queued for this boot with spawnkit-next-boot are waiting for you."
+             " For each one, read its spec (when it has one) and its command's log (when it ran one).",
+             "Carry out the spec: verify what it asks, and when the command failed, find out why and"
+             " finish the job, through Spawnkit where the change belongs there.",
+             "Then record the outcome with `sudo spawnkit-next-boot resolve ID --note \"...\"`"
+             " (add --unresolved when it still needs Shmuel) and tell Shmuel what happened.", ""]
+    for task in waiting:
+        ran = "spec only" if task["command"] is None else f"command exited {task['status']}"
+        lines.append(f"- {task['id']} ({ran}): {task['description'] or task['name']}")
+        for key in ("spec_file", "log_file"):
+            if task[key]:
+                lines.append(f"  {key.replace('_file', '')}: {task[key]}")
+    lines.append("")
+    lines.append("`spawnkit-next-boot agent-queue --json` lists the same tasks.")
+    return "\n".join(lines)
+
+
+def resolve(state, task_id, note="", resolved=True):
+    task = history_dir(state) / task_id
+    if read(task).get("agent") != "pending":
+        raise ValueError(f"{task_id} is not waiting for an agent")
+    update(task, {"agent": "resolved" if resolved else "unresolved", "agent_note": note, "agent_at": now()})
 
 
 def show(tasks, as_json, fields):
@@ -124,10 +186,16 @@ def main(argv):
     p.add_argument("name")
     p.add_argument("--description", default="")
     p.add_argument("--script", type=Path)
-    for name in ("list", "history"):
+    p.add_argument("--spec", type=Path)
+    for name in ("list", "history", "agent-queue"):
         sub.add_parser(name).add_argument("--json", action="store_true")
     sub.add_parser("remove").add_argument("id")
     sub.add_parser("run")
+    sub.add_parser("agent-prompt")
+    p = sub.add_parser("resolve")
+    p.add_argument("id")
+    p.add_argument("--note", default="")
+    p.add_argument("--unresolved", action="store_true")
     # Everything after `--` is the task's command, whatever options it contains.
     split = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:split])
@@ -137,11 +205,20 @@ def main(argv):
         if command and args.action != "add":
             raise ValueError("only add takes a command after --")
         if args.action == "add":
-            print(json.dumps(add(state, args.name, command, args.script, args.description), indent=2))
+            print(json.dumps(add(state, args.name, command, args.script, args.description, args.spec), indent=2))
         elif args.action == "list":
-            show(queued(state), args.json, ["added", "command"])
+            show(queued(state), args.json, ["added", "command", "spec"])
         elif args.action == "history":
-            show(history(state), args.json, ["finished", "status"])
+            show(history(state), args.json, ["finished", "status", "agent"])
+        elif args.action == "agent-queue":
+            show(agent_queue(state), args.json, ["status", "spec_file", "log_file"])
+        elif args.action == "agent-prompt":
+            prompt = agent_prompt(state)
+            if prompt is None:
+                return 1
+            print(prompt)
+        elif args.action == "resolve":
+            resolve(state, args.id, args.note, not args.unresolved)
         elif args.action == "remove":
             remove(state, args.id)
         else:

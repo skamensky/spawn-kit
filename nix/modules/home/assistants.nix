@@ -69,9 +69,33 @@ let
       exec tmux attach-session -t "$session"
     '';
   };
+  # The host's spawnkit-next-boot (Ansible base role) leaves tasks with a Markdown spec, and
+  # commands that failed at boot, for an agent; this opens the Spawnkit Agent on them after login.
+  nextBootAgent = pkgs.writeShellApplication {
+    name = "spawnkit-next-boot-agent";
+    text = ''
+      next_boot=/usr/local/sbin/spawnkit-next-boot
+      [ -x "$next_boot" ] || exit 0
+      prompt=$("$next_boot" agent-prompt) || exit 0
+      exec ${lib.getExe spawnkitAgent} --window "$prompt"
+    '';
+  };
 in
 {
   home.packages = [ spawnkitAgent ];
+  systemd.user.services.spawnkit-next-boot-agent = lib.mkIf config.personal.desktop.enable {
+    Unit = {
+      Description = "Open the Spawnkit Agent on next-boot tasks that wait for it";
+      After = [ "graphical-session.target" ];
+    };
+    Service = {
+      Type = "oneshot";
+      # spawnkit-agent runs claude and qdbus6 from the profile and the host.
+      Environment = "PATH=${config.home.profileDirectory}/bin:/usr/bin:/bin";
+      ExecStart = lib.getExe nextBootAgent;
+    };
+    Install.WantedBy = [ "graphical-session.target" ];
+  };
   xdg.desktopEntries = lib.mkIf config.personal.desktop.enable {
     spawnkit-agent = {
       name = "Spawnkit Agent";

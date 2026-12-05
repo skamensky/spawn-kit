@@ -472,19 +472,31 @@ records copies.
 
 ## 14 Run something once at the next boot
 
-`spawnkit-next-boot` (base role) queues a command that runs once, as root, at the
-next boot: after the local file systems and before the login screen, without the
-network. Use it to undo a temporary change that a reboot should end, for example a
-driver held back until the loaded kernel module changes.
+`spawnkit-next-boot` (base role) queues tasks for the next boot. A task is a
+command, a Markdown spec for an agent, or both. Use it to undo a temporary change
+that a reboot should end, for example a driver held back until the loaded kernel
+module changes, and to leave an agent instructions for checking or finishing it.
+
+A command runs once, as root, after the local file systems and before the login
+screen, without the network. A spec says what the task is for, how to verify it
+and what to do when the command failed. After login,
+`spawnkit-next-boot-agent.service` (Home Manager) opens the Spawnkit Agent on every
+task that has a spec or whose command failed, and keeps doing so at each login
+until the agent records an outcome with `resolve`. A spec without a command suits
+work that needs the network, a desktop session or judgment.
 
 ```bash
-sudo spawnkit-next-boot add restore-driver --description "why" --script ./restore.sh
+sudo spawnkit-next-boot add restore-driver --description "why" --spec ./restore.md --script ./restore.sh
+sudo spawnkit-next-boot add check-backups --spec ./check-backups.md
 sudo spawnkit-next-boot add note -- /usr/bin/logger "rebooted"
 spawnkit-next-boot list --json
-sudo spawnkit-next-boot remove 0002-note
+sudo spawnkit-next-boot remove 0003-note
 spawnkit-next-boot history --json
+spawnkit-next-boot agent-queue --json
+spawnkit-next-boot agent-prompt
+sudo spawnkit-next-boot resolve 20261206T080102-0001-restore-driver --note "580.196 loaded, nvidia-smi OK"
 ```
 
 A task leaves the queue before it starts, so a failing or hanging task never runs
-twice; its exit status stays in `history` and its output in
+twice; its exit status, spec and agent outcome stay in `history`, and its output in
 `/var/lib/spawnkit/next-boot/history/<id>/log` and `journalctl -u spawnkit-next-boot`.
