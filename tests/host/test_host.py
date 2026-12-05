@@ -291,6 +291,17 @@ class NextBoot(unittest.TestCase):
             self.assertEqual(next_boot.run(state), 0)
             self.assertEqual(len(next_boot.history(state)), 2)
 
+    def test_command_line_keeps_options_apart_from_the_command(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'SPAWNKIT_NEXT_BOOT_STATE': tmp}), \
+                patch('sys.stdout'):
+            script = Path(tmp) / 'job.sh'
+            script.write_text('#!/bin/sh\n')
+            next_boot.main(['add', 'one', '--description', 'why', '--script', str(script)])
+            next_boot.main(['add', 'two', '--description', 'x', '--', '/bin/echo', '--description'])
+            tasks = next_boot.queued(Path(tmp))
+            self.assertEqual([(t['description'], t['command']) for t in tasks],
+                             [('why', ['./script']), ('x', ['/bin/echo', '--description'])])
+
     def test_rejects_ambiguous_tasks(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):

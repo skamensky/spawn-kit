@@ -124,16 +124,19 @@ def main(argv):
     p.add_argument("name")
     p.add_argument("--description", default="")
     p.add_argument("--script", type=Path)
-    p.add_argument("command", nargs=argparse.REMAINDER)
     for name in ("list", "history"):
         sub.add_parser(name).add_argument("--json", action="store_true")
     sub.add_parser("remove").add_argument("id")
     sub.add_parser("run")
-    args = parser.parse_args(argv)
+    # Everything after `--` is the task's command, whatever options it contains.
+    split = argv.index("--") if "--" in argv else len(argv)
+    args = parser.parse_args(argv[:split])
+    command = argv[split + 1:]
     state = Path(os.environ.get("SPAWNKIT_NEXT_BOOT_STATE", STATE))
     try:
+        if command and args.action != "add":
+            raise ValueError("only add takes a command after --")
         if args.action == "add":
-            command = args.command[1:] if args.command[:1] == ["--"] else args.command
             print(json.dumps(add(state, args.name, command, args.script, args.description), indent=2))
         elif args.action == "list":
             show(queued(state), args.json, ["added", "command"])
