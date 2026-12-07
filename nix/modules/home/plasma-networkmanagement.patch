@@ -42,3 +42,115 @@
 +        PlasmaComponents3.ToolTip.delay: Kirigami.Units.toolTipDelay
 +    }
  }
+--- a/PopupDialog.qml
++++ b/PopupDialog.qml
+@@ -7,8 +7,10 @@
+ import QtQuick
+ import QtQuick.Controls as QQC2
+ import QtQuick.Layouts
++import org.kde.kirigami as Kirigami
+ import org.kde.plasma.components as PlasmaComponents3
+ import org.kde.plasma.extras as PlasmaExtras
++import org.kde.plasma.plasma5support as P5Support
+ import org.kde.plasma.networkmanagement as PlasmaNM
+ import org.kde.plasma.plasmoid
+ 
+@@ -62,6 +64,90 @@
+         }
+     }
+ 
++    // Spawnkit: Wi-Fi power saving, for every saved network, as a switch in the popup's footer.
++    // spawnkit-wifi reads the radio's state and sets it; a change reconnects the current network,
++    // since NetworkManager applies the setting only on connect. The switch moves at once and the
++    // reconnect follows.
++    readonly property string wifiTool: "@wifi@"
++    // null until the first read, and without a Wi-Fi device.
++    property var powerSaving: null
++    property bool powerSavingBusy: false
++    property string powerSavingError
++
++    function readPowerSaving(): void {
++        wifiRunner.connectSource(`${wifiTool} power-saving`);
++    }
++
++    function setPowerSaving(on: bool): void {
++        powerSaving = on;
++        powerSavingBusy = true;
++        powerSavingError = "";
++        wifiRunner.connectSource(`${wifiTool} power-saving ${on ? "on" : "off"}`);
++    }
++
++    Component.onCompleted: readPowerSaving()
++
++    P5Support.DataSource {
++        id: wifiRunner
++        engine: "executable"
++        onNewData: (source, data) => {
++            disconnectSource(source);
++            const reading = source.endsWith(" power-saving");
++            // A read that ends while a change is under way would undo the switch's new position.
++            if (reading && full.powerSavingBusy) {
++                return;
++            }
++            let result = null;
++            try {
++                result = JSON.parse(data.stdout);
++            } catch (error) {
++                result = {error: data.stderr.trim() || i18n("Could not read Wi-Fi power saving")};
++            }
++            if (result.error === undefined) {
++                full.powerSaving = result.power_saving;
++            }
++            if (!reading) {
++                full.powerSavingBusy = false;
++                full.powerSavingError = result.error || "";
++                if (result.error !== undefined) {
++                    full.readPowerSaving();
++                }
++            }
++        }
++    }
++
++    footer: PlasmaExtras.PlasmoidHeading {
++        visible: availableDevices.wirelessDeviceAvailable && stack.depth === 1
++        contentItem: RowLayout {
++            spacing: Kirigami.Units.smallSpacing
++
++            PlasmaComponents3.Switch {
++                Layout.leftMargin: Kirigami.Units.smallSpacing
++                text: i18nc("@option:check", "Wi-Fi power saving")
++                enabled: full.powerSaving !== null && !full.powerSavingBusy
++                checked: full.powerSaving === true
++                onToggled: {
++                    full.setPowerSaving(checked);
++                    // Toggling by hand drops the binding.
++                    checked = Qt.binding(() => full.powerSaving === true);
++                }
++
++                PlasmaComponents3.ToolTip {
++                    text: i18nc("@info:tooltip", "Lets the Wi-Fi radio sleep between transmissions. Changing it reconnects Wi-Fi.")
++                }
++            }
++
++            PlasmaComponents3.Label {
++                Layout.fillWidth: true
++                Layout.rightMargin: Kirigami.Units.smallSpacing
++                horizontalAlignment: Text.AlignRight
++                elide: Text.ElideRight
++                text: full.powerSavingError || (full.powerSavingBusy ? i18nc("@info:status", "Reconnecting…") : "")
++                color: full.powerSavingError ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.disabledTextColor
++            }
++        }
++    }
++
+     Connections {
+         target: full.nmHandler
+         function onWifiCodeReceived(data, ssid, password) {
+@@ -116,6 +202,7 @@
+         function onExpandedChanged(expanded) {
+             if (expanded) {
+                 handler.requestScan();
++                full.readPowerSaving();
+                 if (!full.connectionModel) {
+                     full.connectionModel = networkModelComponent.createObject(full);
+                 }

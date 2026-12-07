@@ -235,9 +235,16 @@ let
     qml = [ "*.qml" "LayoutManager.js" ];
     patch = ./plasma-panel.patch;
   };
+  # Reads and sets Wi-Fi power saving on every saved network; the network applet's footer switch
+  # calls it. nmcli is the host's, to match its NetworkManager.
+  wifiTool = pkgs.writers.writePython3Bin "spawnkit-wifi" {
+    flakeIgnore = [ "E501" ];
+    makeWrapperArgs = [ "--prefix" "PATH" ":" (lib.makeBinPath [ pkgs.iw ]) ];
+  } (builtins.readFile ./plasma-wifi.py);
   # Plasma's network applet (plasma-nm 6.6.6, from Ubuntu) and Bluetooth applet (bluedevil 6.6.4)
-  # with the volume popup's Keep open pin in their toolbars.
-  networkWidget = qmlFork {
+  # with the volume popup's Keep open pin in their toolbars. The network applet also has a
+  # Wi-Fi power saving switch in its footer (spawnkit-wifi).
+  networkWidget = (qmlFork {
     id = "tech.shmuel.networkmanagement";
     name = "Networks";
     src = pkgs.fetchurl {
@@ -247,7 +254,12 @@ let
     dir = "plasma-nm-6.6.6/applet";
     qml = [ "*.qml" ];
     patch = ./plasma-networkmanagement.patch;
-  };
+  }).overrideAttrs (old: {
+    buildCommand = old.buildCommand + ''
+      substituteInPlace $out/share/plasma/plasmoids/tech.shmuel.networkmanagement/contents/ui/PopupDialog.qml \
+        --replace-fail @wifi@ ${wifiTool}/bin/spawnkit-wifi
+    '';
+  });
   # Finds paired devices whose pairing changed on the device's side and re-pairs them; the
   # Bluetooth applet's Re-pair button calls it.
   bluetoothTool = pkgs.writers.writePython3Bin "spawnkit-bluetooth" {
@@ -449,7 +461,8 @@ in
             }
             "org.kde.plasma.marginsseparator"
             # Plasma's network applet (networkWidget, over plasma-nm from the base host role): pick
-            # a Wi-Fi network, see the connection, or toggle Wi-Fi and airplane mode.
+            # a Wi-Fi network, see the connection, toggle Wi-Fi and airplane mode, or switch Wi-Fi
+            # power saving (spawnkit-wifi) in its footer.
             "tech.shmuel.networkmanagement"
             # Plasma's Bluetooth applet (bluetoothWidget, over bluedevil from the base host role):
             # connect and disconnect paired devices, pair new ones, re-pair a device whose pairing changed
@@ -933,6 +946,7 @@ in
       statsTool
       statsWidget
       bluetoothTool
+      wifiTool
       startIcon
       clockWidget
       calendarSync

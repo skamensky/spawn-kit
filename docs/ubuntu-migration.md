@@ -674,6 +674,13 @@ GNOME stays installed, so the session is chosen at login and the trial is revers
   disconnected device to an unpaired one advertising for pairing under the same name
   and appearance; that entry then offers Re-pair, which runs `spawnkit-bluetooth
   repair OLD NEW` (pair, trust and connect the new address, then forget the old).
+  The network applet (`tech.shmuel.networkmanagement`) has a Wi-Fi power saving switch
+  in its footer, over `spawnkit-wifi power-saving [on|off]`, which sets
+  `802-11-wireless.powersave` on every saved network and reconnects the current one
+  (NetworkManager applies it only on connect). Ubuntu's default is on; with a weak
+  signal the laptop's RTL8852CE then loses the access point and rescans, which stalls
+  its Bluetooth devices, the radio being shared. The choice lives in NetworkManager's
+  saved networks, not in this repository; a network saved later starts with the default.
   Ctrl+` toggles CopyQ through a plasma-manager command (GNOME binds it in
   `desktop.nix`). KWin matches the typed symbol, and the Hebrew layout types `;` on
   that key, so Ctrl+; is bound too (2026-11-05: injected keypresses toggle CopyQ on
