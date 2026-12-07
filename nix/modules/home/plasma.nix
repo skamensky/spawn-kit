@@ -112,16 +112,32 @@ let
     for dir in $(cd $src && find -L . -mindepth 2 -maxdepth 2 -type d -path './symbolic/apps'); do
       ln -s $(readlink -f $src/$dir) $dest/$dir
     done
+    # Each folder is a link into Fluent; one whose contents change becomes a folder of links.
+    own() {
+      [ -L $1 ] || return 0
+      local real=$(readlink -f $1)
+      rm $1
+      mkdir $1
+      ln -s $real/* $1/
+    }
     # Fluent marks a connected Bluetooth device with dots on either side of the rune; the panel's
     # Bluetooth applet shows its plain rune instead (switched off keeps its own icon).
     for panel in $dest/*/panel; do
       [ -e $panel/network-bluetooth.svg ] || continue
-      real=$(readlink -f $panel)
-      rm $panel
-      mkdir $panel
-      ln -s $real/* $panel/
+      own $panel
       for name in network-bluetooth-activated network-bluetooth-activated-symbolic; do
-        ln -sfn $real/network-bluetooth.svg $panel/$name.svg
+        ln -sfn $(readlink -f $panel/network-bluetooth.svg) $panel/$name.svg
+      done
+    done
+    # Applications whose launcher name Fluent also draws as a small one-colour tray glyph. With
+    # no apps folder in this theme, KDE answers the launcher and the task manager from that
+    # glyph at every size before it reaches the application's own icon in hicolor (VLC showed
+    # as a grey outline of its cone), so the glyph is left out.
+    for name in vlc; do
+      for glyph in $dest/*/*/$name.svg; do
+        [ -e $glyph ] || continue
+        own $(dirname $glyph)
+        rm $glyph
       done
     done
     sed -e 's/^Name=.*/Name=Fluent dark (application icons)/' -e 's/^Inherits=.*/Inherits=hicolor,breeze-dark/' \
