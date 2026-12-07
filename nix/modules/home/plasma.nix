@@ -129,17 +129,23 @@ let
         ln -sfn $(readlink -f $panel/network-bluetooth.svg) $panel/$name.svg
       done
     done
-    # Applications whose launcher name Fluent also draws as a small one-colour tray glyph. With
-    # no apps folder in this theme, KDE answers the launcher and the task manager from that
-    # glyph at every size before it reaches the application's own icon in hicolor (VLC showed
-    # as a grey outline of its cone), so the glyph is left out.
-    for name in vlc; do
+    # Applications whose launcher name Fluent also draws as a small one-colour glyph for the tray
+    # or for menus. With no apps folder in this theme, KDE answers the launcher and the task
+    # manager from that glyph at every size before it reaches the application's own icon in
+    # hicolor or Breeze (VLC showed as a grey outline of its cone), so the glyphs are left out:
+    # VLC, Konsole, System Settings, Klipper and the software updater.
+    for name in vlc utilities-terminal preferences-system klipper system-software-update; do
       for glyph in $dest/*/*/$name.svg; do
         [ -e $glyph ] || continue
         own $(dirname $glyph)
         rm $glyph
       done
     done
+    # The software updater also needs its icon named here: with the glyph gone, KDE shortens
+    # the name to Fluent's "system" (a computer) before it looks in Breeze.
+    mkdir -p $dest/scalable/apps
+    ln -s ${pkgs.kdePackages.breeze-icons}/share/icons/breeze-dark/apps/48/system-software-update.svg $dest/scalable/apps/
+    test -e $dest/scalable/apps/system-software-update.svg
     sed -e 's/^Name=.*/Name=Fluent dark (application icons)/' -e 's/^Inherits=.*/Inherits=hicolor,breeze-dark/' \
       $src/index.theme > $dest/index.theme
   '';
