@@ -39,14 +39,22 @@ in
     # hm-session-vars never reach the desktop: launchers that run a profile command
     # (host-config, spawnkit-stats) failed with "Could not find the program". The
     # systemd user manager reads environment.d, and Plasma's services inherit it.
-    systemd.user.sessionVariables.PATH = lib.concatStringsSep ":" (
-      config.home.sessionPath
-      ++ [
-        "${config.home.profileDirectory}/bin"
-        "/nix/var/nix/profiles/default/bin"
-        "$PATH"
-      ]
-    );
+    # environment.d files apply in name order across all directories, and Ubuntu ships
+    # /usr/lib/environment.d/99-environment.conf (a link to /etc/environment, which sets
+    # PATH outright) and 990-snapd.conf. Home Manager's own 10-home-manager.conf sorts
+    # before them and lost its PATH, so Dolphin could not find kate for a text file.
+    # This file sorts after both.
+    xdg.configFile."environment.d/999-spawnkit-path.conf".text =
+      "PATH="
+      + lib.concatStringsSep ":" (
+        config.home.sessionPath
+        ++ [
+          "${config.home.profileDirectory}/bin"
+          "/nix/var/nix/profiles/default/bin"
+          "$PATH"
+        ]
+      )
+      + "\n";
     programs.bash = {
       enable = true;
       enableCompletion = true;
