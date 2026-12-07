@@ -3,13 +3,14 @@ import fcntl
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import gi
 
@@ -110,11 +111,44 @@ def close(window):
     level = [window]
     for _ in range(4):
         if action(level, "Close"):
-            return
+            return True
         level = [
             child for node in level for index in range(node.get_child_count())
             if (child := node.get_child_at_index(index)) is not None
         ]
+    return False
+
+
+def tabs(window):
+    return [node for node in walk(window) if node.get_role() == Atspi.Role.PAGE_TAB]
+
+
+def owned_window(existing, marker):
+    for key, window in windows():
+        if key in existing:
+            continue
+        window_tabs = tabs(window)
+        if any(tab.get_name().startswith(marker) for tab in window_tabs):
+            return key, window, window_tabs
+    return None
+
+
+def cleanup_window(existing, marker):
+    # Close the window we created even if Claude redirects to a login or error page.
+    target = owned_window(existing, marker)
+    if target is None:
+        return
+    key, window, window_tabs = target
+    if len(window_tabs) > 2:
+        print("The Claude sign-in window has additional tabs and was left open.", file=sys.stderr)
+        return
+    for _ in range(3):
+        if close(window):
+            time.sleep(.3)
+            if key not in {window_key for window_key, _ in windows()}:
+                return
+        time.sleep(.3)
+    print("Chrome did not close the Claude sign-in window.", file=sys.stderr)
 
 
 def action(nodes, name):
@@ -178,54 +212,61 @@ def authorize(window, nodes):
 def automate(cli, email, url):
     state = parse_qs(urlsplit(url).query)["state"]
     expected_account = re.compile(rf"Logged in as {re.escape(email)}(?=\s|$)")
-    deadline = time.monotonic() + 55
-    existing = {key for key, _ in windows()}
+    before = list(windows())
+    if before and not any(tabs(window) for _, window in before):
+        raise LoginError("Chrome needs to be restarted to enable browser accessibility.")
+    existing = {key for key, _ in before}
+    marker = f"spawn-kit Claude login {secrets.token_hex(8)}"
+    marker_url = "data:text/html," + quote(f"<title>{marker}</title>")
     with process([
-        "google-chrome", "--profile-directory=Default", "--new-window", url
+        "google-chrome", "--profile-directory=Default", "--new-window", url, marker_url
     ]) as opener:
-        target = None
-        attempts = 0
-        last_attempt = 0.0
-        while time.monotonic() < deadline:
-            if cli.poll() is not None:
-                if cli.returncode == 0 and attempts:
-                    if target is not None:
-                        close(target)
-                    return
-                raise LoginError("Claude Code exited before confirming authorization.")
-            if opener.poll() not in (None, 0):
-                raise LoginError("Chrome could not open the authorization window.")
+        try:
+            wait_for_authorization(cli, opener, existing, marker, state, expected_account)
+        finally:
+            cleanup_window(existing, marker)
 
-            for key, window in windows():
-                if key in existing or attempts >= 3 or time.monotonic() - last_attempt < 5:
+
+def wait_for_authorization(cli, opener, existing, marker, state, expected_account):
+    deadline = time.monotonic() + 55
+    attempts = 0
+    last_attempt = 0.0
+    while time.monotonic() < deadline:
+        if cli.poll() is not None:
+            if cli.returncode == 0 and attempts:
+                return
+            raise LoginError("Claude Code exited before confirming authorization.")
+        if opener.poll() not in (None, 0):
+            raise LoginError("Chrome could not open the authorization window.")
+
+        target = owned_window(existing, marker)
+        if target and attempts < 3 and time.monotonic() - last_attempt >= 5:
+            _, window, _ = target
+            for doc, page in documents(window):
+                if page.scheme != "https" or page.netloc != "claude.ai":
                     continue
-                for doc, page in documents(window):
-                    if page.scheme != "https" or page.netloc != "claude.ai":
-                        continue
-                    if page.path == "/login" or "Just a moment" in doc.get_name():
-                        if target is not None:
-                            raise LoginError("The personal Chrome profile needs to sign back in to Claude.")
-                        continue
-                    if page.path != "/oauth/authorize" or parse_qs(page.query).get("state") != state:
-                        continue
-                    target = window
-                    nodes = list(walk(doc))
-                    names = " ".join(" ".join(node.get_name().split()) for node in nodes)
-                    if "Logged in as" in names and not expected_account.search(names):
-                        raise LoginError("The browser shows a different Claude account.")
-                    if (
-                        "Claude Code would like to connect" in names
-                        and expected_account.search(names)
-                        and authorize(window, nodes)
-                    ):
-                        attempts += 1
-                        last_attempt = time.monotonic()
-                        break
-            time.sleep(.5)
+                if page.path == "/login" or "Just a moment" in doc.get_name():
+                    raise LoginError("The personal Chrome profile needs to sign back in to Claude.")
+                if page.path != "/oauth/authorize" or parse_qs(page.query).get("state") != state:
+                    continue
+                nodes = list(walk(doc))
+                names = " ".join(" ".join(node.get_name().split()) for node in nodes)
+                if "Logged in as" in names and not expected_account.search(names):
+                    raise LoginError("The browser shows a different Claude account.")
+                if (
+                    "Claude Code would like to connect" in names
+                    and expected_account.search(names)
+                    and authorize(window, nodes)
+                ):
+                    attempts += 1
+                    last_attempt = time.monotonic()
+                    break
+        time.sleep(.5)
 
     if attempts:
         raise LoginError("Claude Code did not confirm the browser callback.")
     raise LoginError("Chrome did not expose the expected personal authorization page.")
+
 
 def main():
     parser = argparse.ArgumentParser()
