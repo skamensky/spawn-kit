@@ -1,5 +1,8 @@
 { config, pkgs, ... }: {
-  imports = [ ../../nix/modules/home/laptop.nix ];
+  imports = [
+    ../../nix/modules/home/laptop.nix
+    (import ../../nix/modules/home/claude-login.nix { email = "shmuelkamensky@gmail.com"; })
+  ];
   personal.environment = "linux";
   personal.desktop.enable = true;
   # Matches plasma in system.yml.

@@ -232,6 +232,7 @@ in
 {
   options.personal.desktop = {
     enable = lib.mkEnableOption "laptop GUI applications and host graphics integration";
+    chromeAccessibility = lib.mkEnableOption "native accessibility for Chrome web content";
     # Match the host's GDM pin (desktop_session in hosts/<profile>/system.yml).
     session = lib.mkOption {
       type = lib.types.enum [
@@ -276,7 +277,10 @@ in
       ++ lib.optionals pkgs.stdenv.hostPlatform.isx86_64 [
         # Linux Chrome lists the Vulkan adapters but hands WebGPU none without this.
         # Without dconf its Nix GTK reads default settings, whose title bar has only a close button.
-        ((google-chrome.override { commandLineArgs = "--enable-features=Vulkan"; }).overrideAttrs (old: {
+        ((google-chrome.override {
+          commandLineArgs = "--enable-features=Vulkan"
+            + lib.optionalString config.personal.desktop.chromeAccessibility " --force-renderer-accessibility=complete";
+        }).overrideAttrs (old: {
           installPhase = old.installPhase + ''
             wrapProgram $out/bin/google-chrome-stable --prefix GIO_EXTRA_MODULES : ${dconf.lib}/lib/gio/modules
           '';

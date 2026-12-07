@@ -13,7 +13,7 @@ machine has not been applied or enrolled.
 
 For migration and data preservation, use the [complete Ubuntu migration
 guide](ubuntu-migration.md). For file ownership and system services, see
-[architecture](architecture.md). This guide describes the fourteen everyday
+[architecture](architecture.md). This guide describes the fifteen everyday
 workflows and where each change belongs.
 
 ## 1 First startup on a new machine
@@ -500,3 +500,19 @@ sudo spawnkit-next-boot resolve 20261206T080102-0001-restore-driver --note "580.
 A task leaves the queue before it starts, so a failing or hanging task never runs
 twice; its exit status, spec and agent outcome stay in `history`, and its output in
 `/var/lib/spawnkit/next-boot/history/<id>/log` and `journalctl -u spawnkit-next-boot`.
+
+## 15 Refresh Claude Code sign-in on the laptop
+
+`spawnkit-claude-login.timer` runs daily at 03:00 Asia/Jerusalem and catches
+up after a missed run. It opens a Claude Code sign-in in the existing personal
+Chrome profile, checks the displayed account, and verifies the terminal login.
+If the desktop is locked, the service waits for it to unlock before opening
+Chrome. It uses Chrome's native accessibility to focus the authorization
+button and sends Enter to the focused button. If the site's session expires
+or asks for additional verification, sign in to Claude again in that profile.
+
+```bash
+systemctl --user start spawnkit-claude-login.service
+systemctl --user list-timers spawnkit-claude-login.timer
+journalctl --user -u spawnkit-claude-login.service -n 30
+```
