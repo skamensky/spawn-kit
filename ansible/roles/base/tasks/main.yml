@@ -28,6 +28,45 @@
     path: /etc/apt/apt.conf.d/99spawnkit-no-auto-upgrades
     state: absent
   when: cfg.unattended_upgrades
+# The migration left this rule in a hand-made file. Stop if that file holds anything else,
+# so the apply never widens what the host already grants.
+- name: Look for the migration's temporary sudo rule
+  ansible.builtin.slurp:
+    src: /etc/sudoers.d/99-migration-temp
+  register: base_migration_sudo
+  failed_when: false
+  when: cfg.passwordless_sudo
+- name: Confirm the temporary rule is the passwordless one
+  ansible.builtin.assert:
+    that: >-
+      (base_migration_sudo.content | b64decode | trim | regex_replace('\\s+', ' '))
+      == cfg.user ~ ' ALL=(ALL) NOPASSWD: ALL'
+    fail_msg: >-
+      /etc/sudoers.d/99-migration-temp is not the passwordless rule:
+      {{ base_migration_sudo.content | b64decode }}
+  when: cfg.passwordless_sudo and base_migration_sudo.content is defined
+# In sudoers the last matching rule wins: 90 sorts after the narrower 50-spawnkit-gpu-handoff.
+- name: Let the user run sudo without a password
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/90-spawnkit-passwordless-sudo
+    owner: root
+    group: root
+    mode: '0440'
+    validate: /usr/sbin/visudo -cf %s
+    content: |
+      # Managed by Spawnkit (ansible/roles/base): passwordless_sudo in the host profile.
+      {{ cfg.user }} ALL=(ALL) NOPASSWD: ALL
+  when: cfg.passwordless_sudo
+- name: Ask for the user's password on sudo
+  ansible.builtin.file:
+    path: /etc/sudoers.d/90-spawnkit-passwordless-sudo
+    state: absent
+  when: not cfg.passwordless_sudo
+- name: Remove the migration's temporary sudo rule
+  ansible.builtin.file:
+    path: /etc/sudoers.d/99-migration-temp
+    state: absent
+  when: cfg.passwordless_sudo
 # Untrusted users cannot add substituters, so the daemon trusts the cache of the
 # llm-agents flake input (Claude Code, Codex) here; otherwise Codex compiles locally.
 - name: Use the llm-agents binary cache in the Nix daemon

@@ -10,6 +10,8 @@ nvidia_driver_package: nvidia-driver-580
 # module, which left the GPU unusable until a reboot and stopped a two-day render mid-run.
 # Updates are installed by hand here.
 unattended_upgrades: false
+# Shmuel kept the migration's temporary passwordless sudo for good (2026-12-08).
+passwordless_sudo: true
 # GNOME 50 (Ubuntu 26.04) has no Xorg session, so GDM must offer Wayland.
 desktop_session: wayland
 # Trial (migration D7); GNOME stays installed as the fallback session.

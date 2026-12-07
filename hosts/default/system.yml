@@ -9,6 +9,9 @@ host_packages: []
 # Ubuntu's unattended-upgrades: false stops apt from installing anything by itself; updates
 # happen only when run by hand.
 unattended_upgrades: true
+# true lets the user run any command through sudo without a password, so every process
+# running as the user, agents included, can become root unprompted.
+passwordless_sudo: false
 docker: false
 tailscale: false
 ssh: false
