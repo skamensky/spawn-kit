@@ -167,7 +167,7 @@ def authorize(window, nodes):
     ):
         return False
     result = subprocess.run(
-        ["ydotool", "key", "28:1", "28:0"], capture_output=True, timeout=5,
+        ["ydotool", "key", "--key-delay=100", "28:1", "28:0"], capture_output=True, timeout=5,
         env=dict(os.environ, YDOTOOL_SOCKET=str(Path(os.environ["XDG_RUNTIME_DIR"]) / "ydotool.socket")),
     )
     if result.returncode != 0:
@@ -184,10 +184,11 @@ def automate(cli, email, url):
         "google-chrome", "--profile-directory=Default", "--new-window", url
     ]) as opener:
         target = None
-        approved = False
+        attempts = 0
+        last_attempt = 0.0
         while time.monotonic() < deadline:
             if cli.poll() is not None:
-                if cli.returncode == 0 and approved:
+                if cli.returncode == 0 and attempts:
                     if target is not None:
                         close(target)
                     return
@@ -196,7 +197,7 @@ def automate(cli, email, url):
                 raise LoginError("Chrome could not open the authorization window.")
 
             for key, window in windows():
-                if key in existing or approved:
+                if key in existing or attempts >= 3 or time.monotonic() - last_attempt < 5:
                     continue
                 for doc, page in documents(window):
                     if page.scheme != "https" or page.netloc != "claude.ai":
@@ -217,11 +218,12 @@ def automate(cli, email, url):
                         and expected_account.search(names)
                         and authorize(window, nodes)
                     ):
-                        approved = True
+                        attempts += 1
+                        last_attempt = time.monotonic()
                         break
             time.sleep(.5)
 
-    if approved:
+    if attempts:
         raise LoginError("Claude Code did not confirm the browser callback.")
     raise LoginError("Chrome did not expose the expected personal authorization page.")
 
