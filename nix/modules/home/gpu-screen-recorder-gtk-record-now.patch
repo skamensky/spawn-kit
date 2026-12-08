@@ -1,0 +1,22 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -1591,6 +1591,8 @@
+     return true;
+ }
+ 
++static gboolean on_start_recording_button_click(GtkButton *button, gpointer userdata);
++
+ static gboolean on_start_recording_click(GtkButton*, gpointer userdata) {
+     if(show_pkexec_flatpak_error_if_needed())
+         return true;
+@@ -1605,6 +1607,10 @@
+     if(gsr_info.system_info.display_server != DisplayServer::WAYLAND)
+         replace_grabbed_keys_depending_on_active_page();
+ 
++    // spawn-kit: Record starts recording at once instead of opening a page with a second button.
++    if(!recording)
++        on_start_recording_button_click(start_recording_button, _page_navigation_userdata->app);
++
+     return true;
+ }
+ 

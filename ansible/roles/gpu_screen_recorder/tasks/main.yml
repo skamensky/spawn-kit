@@ -1,0 +1,47 @@
+---
+# GPU Screen Recorder (from Nix) captures a monitor through gsr-kms-server, which needs
+# CAP_SYS_ADMIN to read the display's framebuffers; without it every recording asks for a
+# password through pkexec. Nix's store cannot hold file capabilities, so the helper is built
+# here from the same pinned release against Ubuntu's libdrm and given the capability. The Nix
+# wrappers put this directory first on PATH, where the recorder looks for its helper.
+- name: Install the KMS helper's build dependencies
+  ansible.builtin.apt:
+    name: [build-essential, git, libdrm-dev, libcap2-bin]
+    install_recommends: false
+    state: present
+  when: not ansible_check_mode
+- name: Check out the pinned GPU Screen Recorder release
+  ansible.builtin.git:
+    repo: https://repo.dec05eba.com/gpu-screen-recorder
+    dest: "{{ gpu_screen_recorder_src }}"
+    version: "{{ gpu_screen_recorder.commit }}"
+    depth: 1
+    force: true
+  register: gpu_screen_recorder_checkout
+- name: Create the KMS helper directory
+  ansible.builtin.file:
+    path: "{{ gpu_screen_recorder.kmsServerDir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+- name: Check for the installed KMS helper
+  ansible.builtin.stat:
+    path: "{{ gpu_screen_recorder.kmsServerDir }}/gsr-kms-server"
+  register: gpu_screen_recorder_helper
+- name: Build the KMS helper
+  ansible.builtin.command:
+    argv: [cc, -O2, -fstack-protector-all, -I/usr/include/libdrm,
+           -o, "{{ gpu_screen_recorder.kmsServerDir }}/gsr-kms-server",
+           "{{ gpu_screen_recorder_src }}/kms/server/kms_server.c", -ldrm]
+  when: not ansible_check_mode and (not gpu_screen_recorder_helper.stat.exists or gpu_screen_recorder_checkout is changed)
+- name: Read the KMS helper's capabilities
+  ansible.builtin.command:
+    argv: [getcap, "{{ gpu_screen_recorder.kmsServerDir }}/gsr-kms-server"]
+  register: gpu_screen_recorder_caps
+  changed_when: false
+  when: not ansible_check_mode
+- name: Let the KMS helper read framebuffers without a password
+  ansible.builtin.command:
+    argv: [setcap, cap_sys_admin+ep, "{{ gpu_screen_recorder.kmsServerDir }}/gsr-kms-server"]
+  when: not ansible_check_mode and 'cap_sys_admin=ep' not in gpu_screen_recorder_caps.stdout

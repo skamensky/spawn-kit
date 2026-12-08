@@ -9,6 +9,25 @@
 let
   plasmaQt = pkgs.callPackage ./plasma-qt.nix { };
   copyq = plasmaQt pkgs.copyq;
+  # Lightweight screen recorder beside OBS: hardware encoding (VA-API on the iGPU, NVENC on the
+  # RTX) through /run/opengl-driver. Recording a monitor needs gsr-kms-server with
+  # CAP_SYS_ADMIN, which the Nix store cannot hold, so the gpu_screen_recorder host role builds
+  # that helper from the same release; the wrappers put its directory first on PATH. Without
+  # it every recording asks for a password.
+  gsrPin = lib.importJSON ../../../config/gpu-screen-recorder.json;
+  gpuScreenRecorder =
+    assert lib.assertMsg (pkgs.gpu-screen-recorder.version == gsrPin.version)
+      "nixpkgs moved gpu-screen-recorder to ${pkgs.gpu-screen-recorder.version}; pin that release's commit in config/gpu-screen-recorder.json and reapply the host";
+    pkgs.gpu-screen-recorder.override { wrapperDir = gsrPin.kmsServerDir; };
+  # Record starts recording at once; upstream opens a page with a second Start button.
+  gpuScreenRecorderGtk =
+    (pkgs.gpu-screen-recorder-gtk.override {
+      gpu-screen-recorder = gpuScreenRecorder;
+      wrapperDir = gsrPin.kmsServerDir;
+    }).overrideAttrs
+      (old: {
+        patches = (old.patches or [ ]) ++ [ ./gpu-screen-recorder-gtk-record-now.patch ];
+      });
   quietAttentionUuid = "quiet-window-attention@spawnkit";
   # GNOME's WindowAttentionHandler binds its display signals in its constructor,
   # so disconnect them while enabled and reconnect the stock handler on disable.
@@ -286,11 +305,8 @@ in
           '';
         }))
         zoom-us
-        # Lightweight screen recorder beside OBS: hardware encoding (VA-API on the iGPU, NVENC
-        # on the RTX) through the same /run/opengl-driver. On Wayland it captures through the
-        # desktop portal; KMS capture would need a setcap'd gsr-kms-server, which Nix cannot give.
-        gpu-screen-recorder
-        gpu-screen-recorder-gtk
+        gpuScreenRecorder
+        gpuScreenRecorderGtk
         # Office documents open here: closer to Microsoft Office than LibreOffice, and keeps OOXML intact.
         # It bundles its own Qt, so plasma-qt.nix must not wrap it. Version 10 reached
         # nixpkgs-unstable first; take it from nixpkgs once nixos-unstable has 10.0 or later.

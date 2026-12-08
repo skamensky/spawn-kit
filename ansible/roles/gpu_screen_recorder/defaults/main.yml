@@ -1,0 +1,5 @@
+---
+# Shared with nix/modules/home/desktop.nix, which fails its build when nixpkgs moves
+# gpu-screen-recorder to another release than the helper built here.
+gpu_screen_recorder: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../config/gpu-screen-recorder.json') | from_json }}"
+gpu_screen_recorder_src: /var/lib/spawnkit/gpu-screen-recorder
