@@ -236,14 +236,8 @@
           if ($process.ExitCode -ne 0) { throw "claude install exited $($process.ExitCode): $(Get-Content "$log.out", "$log.err" | Out-String)" }
       }
   notify: Tell the desktop session about the new PATH
-- name: Put Claude Code on the user's PATH
-  ansible.windows.win_path:
-    elements: C:\Users\{{ cfg.user }}\.local\bin
-    scope: user
-  notify: Tell the desktop session about the new PATH
-# OpenAI's installer keeps releases under .codex\packages\standalone, links the selected one
-# from AppData\Local\Programs\OpenAI\Codex\bin and adds that to the user's PATH. Signing in to
-# Codex stays manual.
+# OpenAI's installer keeps releases under .codex\packages\standalone and links the selected one
+# from AppData\Local\Programs\OpenAI\Codex\bin. Signing in to Codex stays manual.
 - name: Install Codex
   ansible.windows.win_powershell:
     parameters:
@@ -261,6 +255,14 @@
           $process = Start-Process powershell.exe -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$Installer`"" -Wait -PassThru -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
           if ($process.ExitCode -ne 0) { throw "Codex installer exited $($process.ExitCode): $(Get-Content "$log.out", "$log.err" | Out-String)" }
       }
+  notify: Tell the desktop session about the new PATH
+# The guest's OpenSSH gives a session only the machine PATH, so the user PATH that Codex's
+# installer sets (and Claude Code's leaves to the user) would hide both from `ssh windows`.
+- name: Put Claude Code and Codex on the machine PATH
+  ansible.windows.win_path:
+    elements:
+      - C:\Users\{{ cfg.user }}\.local\bin
+      - C:\Users\{{ cfg.user }}\AppData\Local\Programs\OpenAI\Codex\bin
   notify: Tell the desktop session about the new PATH
 
 # The IDD's driver catalogs carry the installer's signer, which Windows prompts about unless it

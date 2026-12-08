@@ -159,10 +159,12 @@ both update themselves: the pinned Claude Code release binary runs `install late
 latest Codex (`%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`). Git for Windows gives them
 git and the Git Bash that Claude Code's Bash tool runs in; it stays at its pin. Signing
 in to Claude and Codex remains manual, and the assistant instructions and skills linked
-on Linux are not installed in Windows. Installers run in the SSH session, where a PATH
-change is not announced to the desktop, so a handler writes a user variable from a
-one-off scheduled task in the desktop session: terminals opened afterwards find `git`,
-`claude` and `codex` without signing out.
+on Linux are not installed in Windows. Both directories are on the machine PATH,
+because the guest's OpenSSH gives a session only that one, so `ssh windows claude`
+works. Installers run in the SSH session, where a PATH change is not announced to the
+desktop, so a handler writes a user variable from a one-off scheduled task in the
+desktop session: terminals opened afterwards find `git`, `claude` and `codex` without
+signing out.
 
 Looking Glass's Windows side and the Nix client must come from the same upstream
 commit. B7 is the last release and lacks many Wayland fixes, so both run master: the
