@@ -214,6 +214,8 @@ in
             mkdir -p "$HOME"
             cp -r ${../scripts} scripts
             cp -r ${../tests} tests
+            mkdir -p nix/modules/home
+            cp ${./modules/home/claude-login.py} nix/modules/home/claude-login.py
             chmod -R u+w scripts tests
             python3 -m unittest discover -s tests -v
             touch "$out"
