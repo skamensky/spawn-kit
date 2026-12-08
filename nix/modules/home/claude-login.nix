@@ -1,21 +1,12 @@
 { email }:
 { config, lib, pkgs, ... }:
 let
-  # Use Claude Code's browser opener to receive its loopback flow URL.
-  # The terminal prints a separate URL for manual authorization-code entry.
-  browserHook = pkgs.writeShellScript "spawnkit-claude-browser-hook" ''
-    set -eu
-    umask 077
-    printf '%s\n' "$1" > "$SPAWNKIT_CLAUDE_BROWSER_REQUEST.tmp"
-    mv "$SPAWNKIT_CLAUDE_BROWSER_REQUEST.tmp" "$SPAWNKIT_CLAUDE_BROWSER_REQUEST"
-  '';
   loginScript = pkgs.writeText "spawnkit-claude-login.py" (builtins.readFile ./claude-login.py);
   login = pkgs.writeShellApplication {
     name = "spawnkit-claude-login";
     runtimeInputs = [ pkgs.ydotool ];
     text = ''
       export PATH="${config.home.profileDirectory}/bin:/usr/bin:/bin:$PATH"
-      export SPAWNKIT_CLAUDE_BROWSER_HOOK=${browserHook}
       exec /usr/bin/python3 ${loginScript} --email ${lib.escapeShellArg email} "$@"
     '';
   };

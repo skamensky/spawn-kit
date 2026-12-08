@@ -508,8 +508,10 @@ up after a missed run. It opens a Claude Code sign-in in the existing personal
 Chrome profile, checks the displayed account, and verifies the terminal login.
 If the desktop is locked, the service waits for it to unlock before opening
 Chrome. It uses Chrome's native accessibility to focus the authorization
-button and sends Enter to the focused button. If the site's session expires
-or asks for additional verification, sign in to Claude again in that profile.
+button and sends Enter to the focused button. It passes the resulting
+single-use authorization code directly to Claude Code without using the
+clipboard. If the site's session expires or asks for additional verification,
+sign in to Claude again in that profile.
 
 ```bash
 systemctl --user start spawnkit-claude-login.service

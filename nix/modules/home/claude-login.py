@@ -4,9 +4,9 @@ import json
 import os
 import re
 import secrets
+import select
 import subprocess
 import sys
-import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -31,10 +31,8 @@ class LoginError(Exception):
 
 @contextmanager
 def process(command, **kwargs):
-    child = subprocess.Popen(
-        command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, **kwargs
-    )
+    defaults = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    child = subprocess.Popen(command, **(defaults | kwargs))
     try:
         yield child
     finally:
@@ -47,28 +45,37 @@ def process(command, **kwargs):
                 child.wait()
 
 
-def read_login_url(request, cli):
+def read_login_url(cli):
     deadline = time.monotonic() + 20
-    while not request.exists():
-        if cli.poll() is not None or time.monotonic() >= deadline:
-            raise LoginError("Claude Code did not open its authorization URL.")
-        time.sleep(.2)
-    url = request.read_text().strip()
-    request.unlink()
-    origin = urlsplit(url)
-    query = parse_qs(origin.query)
-    callback = urlsplit(query.get("redirect_uri", [""])[0])
+    output = b""
+    while time.monotonic() < deadline:
+        ready, _, _ = select.select([cli.stdout], [], [], max(0, deadline - time.monotonic()))
+        if not ready:
+            break
+        chunk = os.read(cli.stdout.fileno(), 4096)
+        if not chunk:
+            break
+        output += chunk
+        link = re.search(rb"(?m)^\s*(https://claude\.ai/oauth/authorize\?\S+)\s*\r?\n", output)
+        if link:
+            return link[1].decode("ascii")
+        if len(output) > 32768:
+            break
+    raise LoginError("Claude Code did not print its authorization-code link.")
+
+
+def manual_state(page):
+    query = parse_qs(page.query)
+    redirect = query.get("redirect_uri")
     if (
-        origin.scheme != "https" or origin.netloc != "claude.ai"
-        or origin.path != "/oauth/authorize"
-        or query.get("client_id") != [CLIENT]
+        query.get("client_id") != [CLIENT]
         or frozenset(query.get("scope", [""])[0].split()) != SCOPES
+        or query.get("code") != ["true"]
+        or redirect != ["https://platform.claude.com/oauth/code/callback"]
         or len(query.get("state", [])) != 1
-        or callback.scheme != "http" or callback.hostname != "localhost"
-        or callback.path != "/callback" or callback.port is None
     ):
         raise LoginError("Claude Code requested an unfamiliar authorization flow or permissions.")
-    return url
+    return query["state"][0]
 
 
 def login_status():
@@ -182,6 +189,18 @@ def desktop_ready():
     return result.returncode == 0 and {"Active=yes", "LockedHint=no"} <= properties
 
 
+def send_keys(window, keys):
+    if not (desktop_ready() and window.get_state_set().contains(Atspi.StateType.ACTIVE)):
+        return False
+    result = subprocess.run(
+        ["ydotool", "key", "--key-delay=100", *keys], capture_output=True, timeout=5,
+        env=dict(os.environ, YDOTOOL_SOCKET=str(Path(os.environ["XDG_RUNTIME_DIR"]) / "ydotool.socket")),
+    )
+    if result.returncode != 0:
+        raise LoginError("The Plasma session could not deliver the Chrome keystroke.")
+    return True
+
+
 def authorize(window, nodes):
     buttons = [
         node for node in nodes
@@ -190,28 +209,36 @@ def authorize(window, nodes):
     if len(buttons) != 1:
         return False
     (button,) = buttons
-    if not button.grab_focus():
-        return False
-    # Chrome reports success for the accessibility action without submitting this
-    # particular form. Send Enter only to the verified, focused Chrome button.
-    if not (
-        desktop_ready()
-        and window.get_state_set().contains(Atspi.StateType.ACTIVE)
+    return (
+        button.grab_focus()
         and button.get_state_set().contains(Atspi.StateType.FOCUSED)
-    ):
-        return False
-    result = subprocess.run(
-        ["ydotool", "key", "--key-delay=100", "28:1", "28:0"], capture_output=True, timeout=5,
-        env=dict(os.environ, YDOTOOL_SOCKET=str(Path(os.environ["XDG_RUNTIME_DIR"]) / "ydotool.socket")),
+        and send_keys(window, ["28:1", "28:0"])
     )
-    if result.returncode != 0:
-        raise LoginError("The Plasma session could not deliver the Chrome authorization keystroke.")
-    return True
+
+
+def displayed_code(doc, state):
+    pattern = re.compile(rf"[A-Za-z0-9_~.+/=%-]{{16,}}#{re.escape(state)}")
+    codes = set()
+    for node in walk(doc):
+        text = node.get_text_iface()
+        for value in (node.get_name(), Atspi.Text.get_text(text, 0, -1) if text else ""):
+            value = value.strip()
+            if pattern.fullmatch(value):
+                codes.add(value)
+    if len(codes) == 1:
+        return codes.pop()
+    return None
+
+
+def exchange_code(cli, code):
+    # Keep the single-use code in memory and send it to Claude's own prompt.
+    cli.stdin.write((code + "\n").encode("ascii"))
+    cli.stdin.flush()
+    if cli.wait(timeout=25) != 0:
+        raise LoginError("Claude Code rejected the browser's authorization code.")
 
 
 def automate(cli, email, url):
-    state = parse_qs(urlsplit(url).query)["state"]
-    expected_account = re.compile(rf"Logged in as {re.escape(email)}(?=\s|$)")
     before = list(windows())
     if before and not any(tabs(window) for _, window in before):
         raise LoginError("Chrome needs to be restarted to enable browser accessibility.")
@@ -222,50 +249,72 @@ def automate(cli, email, url):
         "google-chrome", "--profile-directory=Default", "--new-window", url, marker_url
     ]) as opener:
         try:
-            wait_for_authorization(cli, opener, existing, marker, state, expected_account)
+            take_authorization_code(cli, opener, existing, marker, email)
         finally:
             cleanup_window(existing, marker)
 
 
-def wait_for_authorization(cli, opener, existing, marker, state, expected_account):
-    deadline = time.monotonic() + 55
+def take_authorization_code(cli, opener, existing, marker, email):
+    expected_account = re.compile(rf"Logged in as {re.escape(email)}(?=\s|$)")
+    started = time.monotonic()
+    deadline = started + 90
     attempts = 0
     last_attempt = 0.0
+    reloaded = False
+    state = None
+    reached_code_page = False
     while time.monotonic() < deadline:
         if cli.poll() is not None:
-            if cli.returncode == 0 and attempts:
-                return
-            raise LoginError("Claude Code exited before confirming authorization.")
+            raise LoginError("Claude Code exited before receiving its authorization code.")
         if opener.poll() not in (None, 0):
             raise LoginError("Chrome could not open the authorization window.")
 
         target = owned_window(existing, marker)
-        if target and attempts < 3 and time.monotonic() - last_attempt >= 5:
-            _, window, _ = target
-            for doc, page in documents(window):
-                if page.scheme != "https" or page.netloc != "claude.ai":
-                    continue
-                if page.path == "/login" or "Just a moment" in doc.get_name():
-                    raise LoginError("The personal Chrome profile needs to sign back in to Claude.")
-                if page.path != "/oauth/authorize" or parse_qs(page.query).get("state") != state:
-                    continue
-                nodes = list(walk(doc))
-                names = " ".join(" ".join(node.get_name().split()) for node in nodes)
-                if "Logged in as" in names and not expected_account.search(names):
-                    raise LoginError("The browser shows a different Claude account.")
-                if (
-                    "Claude Code would like to connect" in names
-                    and expected_account.search(names)
-                    and authorize(window, nodes)
-                ):
+        if not target:
+            time.sleep(.5)
+            continue
+        _, window, _ = target
+        for doc, page in documents(window):
+            if page.scheme != "https":
+                continue
+            if page.netloc == "platform.claude.com" and page.path == "/oauth/code/callback" and state:
+                reached_code_page = True
+                code = displayed_code(doc, state)
+                if code:
+                    exchange_code(cli, code)
+                    print("Claude Code accepted the browser authorization code.", flush=True)
+                    return
+            if page.netloc != "claude.ai":
+                continue
+            if page.path == "/login" or "Just a moment" in doc.get_name():
+                raise LoginError("The personal Chrome profile needs to sign in to Claude or verify the browser.")
+            if page.path != "/oauth/authorize" or not parse_qs(page.query):
+                continue
+
+            current_state = manual_state(page)
+            if state is not None and current_state != state:
+                raise LoginError("Chrome changed to a different Claude sign-in request.")
+            nodes = list(walk(doc))
+            names = " ".join(" ".join(node.get_name().split()) for node in nodes)
+            if "Logged in as" in names and not expected_account.search(names):
+                raise LoginError("The browser shows a different Claude account.")
+            if "Claude Code would like to connect" in names and expected_account.search(names):
+                if attempts < 4 and time.monotonic() - last_attempt >= 5 and authorize(window, nodes):
+                    state = current_state
                     attempts += 1
                     last_attempt = time.monotonic()
-                    break
+            elif not reloaded and time.monotonic() - started >= 8:
+                # An authorized page may load without its form when Chrome uses stale assets.
+                reloaded = send_keys(window, ["29:1", "42:1", "19:1", "19:0", "42:0", "29:0"])
+                if reloaded:
+                    print("Reloaded the incomplete Claude authorization page.", flush=True)
         time.sleep(.5)
 
+    if reached_code_page:
+        raise LoginError("The browser did not show a code matching the Claude Code sign-in request.")
     if attempts:
-        raise LoginError("Claude Code did not confirm the browser callback.")
-    raise LoginError("Chrome did not expose the expected personal authorization page.")
+        raise LoginError("Chrome did not reach Claude's authorization-code page.")
+    raise LoginError("Chrome did not expose the expected personal authorization form.")
 
 
 def main():
@@ -292,12 +341,12 @@ def main():
         if before.get("loggedIn") and before.get("email") != args.email:
             raise LoginError("Claude Code is currently using a different account.")
 
-        with tempfile.TemporaryDirectory(prefix="claude-login-", dir=os.environ["XDG_RUNTIME_DIR"]) as directory:
-            request = Path(directory) / "authorization-url"
-            env = dict(os.environ, BROWSER=os.environ["SPAWNKIT_CLAUDE_BROWSER_HOOK"], SPAWNKIT_CLAUDE_BROWSER_REQUEST=str(request))
-            with process(["claude", "auth", "login", "--claudeai"], env=env) as cli:
-                url = read_login_url(request, cli)
-                automate(cli, args.email, url)
+        with process(
+            ["claude", "auth", "login", "--claudeai"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            env=dict(os.environ, BROWSER="/usr/bin/true"),
+        ) as cli:
+            automate(cli, args.email, read_login_url(cli))
 
         status = login_status()
         if not status.get("loggedIn") or status.get("authMethod") != "claude.ai" or status.get("email") != args.email:
