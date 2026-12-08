@@ -15,7 +15,6 @@
     repo: https://repo.dec05eba.com/gpu-screen-recorder
     dest: "{{ gpu_screen_recorder_src }}"
     version: "{{ gpu_screen_recorder.commit }}"
-    depth: 1
     force: true
   register: gpu_screen_recorder_checkout
 - name: Create the KMS helper directory
