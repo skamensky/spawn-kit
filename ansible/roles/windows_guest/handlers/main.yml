@@ -8,3 +8,23 @@
           pnputil /restart-device $_.InstanceId | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "pnputil /restart-device exited $LASTEXITCODE" }
       }
+# Installers run in the SSH session, and Windows announces a changed PATH only inside the session
+# that changed it, so Explorer would hand new terminals its old PATH until the next sign-in.
+# Writing a user variable from the desktop session makes Windows announce it there.
+- name: Tell the desktop session about the new PATH
+  ansible.windows.win_powershell:
+    parameters:
+      User: '{{ cfg.windows_computer_name | upper }}\{{ cfg.user }}'
+    script: |
+      param([string]$User)
+      $ErrorActionPreference = 'Stop'
+      $name = 'Spawnkit PATH refresh'
+      $action = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -WindowStyle Hidden -Command "[Environment]::SetEnvironmentVariable(''SpawnkitPathRefresh'', $null, ''User'')"'
+      $principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
+      Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Force | Out-Null
+      Start-ScheduledTask -TaskName $name
+      # 0x41303 is "has not run" and 0x41301 "running". With nobody signed in the task never
+      # runs, and the next sign-in reads the new PATH anyway.
+      $deadline = (Get-Date).AddSeconds(30)
+      while ((Get-ScheduledTaskInfo -TaskName $name).LastTaskResult -in 0x41303, 0x41301 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
+      Unregister-ScheduledTask -TaskName $name -Confirm:$false

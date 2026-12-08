@@ -61,3 +61,20 @@ windows_guest_pins:
     url: https://github.com/hluk/CopyQ/releases/download/v16.0.0/copyq-16.0.0-setup.exe
     file: copyq-16.0.0-setup.exe
     sha256: f271a1467589ca55cd56d1faf727a4bc34e686b4965ac742854a93be4b186f82
+  # Git and the Git Bash that Claude Code's Bash tool runs in. It does not update itself.
+  git:
+    url: https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe
+    file: Git-2.56.1.2-64-bit.exe
+    sha256: 4666c08263a3d9e2b2631cc27a4b4b4fac67ce9815470b8fe10219dc09bd8b1f
+  # Claude Code's release binary (checksum from its manifest.json), run once as its own
+  # installer, as Anthropic's install.ps1 does; the installation then updates itself.
+  claude:
+    url: https://downloads.claude.ai/claude-code-releases/2.1.337/win32-x64/claude.exe
+    file: claude-2.1.337.exe
+    sha256: 22c67de30d21ccd540329b9c81d045f023338be79ebfbce700be8656bae44a9a
+  # OpenAI's installer from the Codex release. It installs the latest release, verified against
+  # that release's checksums, and Codex then updates itself.
+  codex:
+    url: https://github.com/openai/codex/releases/download/rust-v0.174.0/install.ps1
+    file: codex-install-0.174.0.ps1
+    sha256: 10aef747439b439ae02c9019e1c00a4f0a5aef74a51e14b2b84ab0238bd2b449

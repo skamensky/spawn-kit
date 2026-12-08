@@ -211,6 +211,58 @@
       }
   when: cfg.windows_share | length > 0
 
+# Both assistants work in git checkouts, and Claude Code's Bash tool runs in Git Bash.
+- name: Install Git
+  ansible.windows.win_package:
+    path: '{{ windows_guest_cache }}\{{ windows_guest_pins.git.file }}'
+    creates_path: C:\Program Files\Git\cmd\git.exe
+    arguments: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+  notify: Tell the desktop session about the new PATH
+# The pinned release binary is only the installer: it sets up the user's native installation
+# (launcher in .local\bin), which updates itself. Signing in to Claude stays manual.
+- name: Install Claude Code
+  ansible.windows.win_powershell:
+    parameters:
+      Installer: '{{ windows_guest_cache }}\{{ windows_guest_pins.claude.file }}'
+    script: |
+      [CmdletBinding(SupportsShouldProcess)]
+      param([string]$Installer)
+      $ErrorActionPreference = 'Stop'
+      $WhatIfPreference = $false
+      $Ansible.Changed = -not (Test-Path "$env:USERPROFILE\.local\bin\claude.exe")
+      if ($Ansible.Changed -and -not $Ansible.CheckMode) {
+          $log = "$env:TEMP\spawnkit-claude-install"
+          $process = Start-Process $Installer -ArgumentList 'install', 'latest' -Wait -PassThru -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
+          if ($process.ExitCode -ne 0) { throw "claude install exited $($process.ExitCode): $(Get-Content "$log.out", "$log.err" | Out-String)" }
+      }
+  notify: Tell the desktop session about the new PATH
+- name: Put Claude Code on the user's PATH
+  ansible.windows.win_path:
+    elements: C:\Users\{{ cfg.user }}\.local\bin
+    scope: user
+  notify: Tell the desktop session about the new PATH
+# OpenAI's installer keeps releases under .codex\packages\standalone, links the selected one
+# from AppData\Local\Programs\OpenAI\Codex\bin and adds that to the user's PATH. Signing in to
+# Codex stays manual.
+- name: Install Codex
+  ansible.windows.win_powershell:
+    parameters:
+      Installer: '{{ windows_guest_cache }}\{{ windows_guest_pins.codex.file }}'
+    script: |
+      [CmdletBinding(SupportsShouldProcess)]
+      param([string]$Installer)
+      $ErrorActionPreference = 'Stop'
+      $WhatIfPreference = $false
+      $Ansible.Changed = -not (Test-Path "$env:LOCALAPPDATA\Programs\OpenAI\Codex\bin\codex.exe")
+      if ($Ansible.Changed -and -not $Ansible.CheckMode) {
+          $log = "$env:TEMP\spawnkit-codex-install"
+          # Without this the installer asks whether to start Codex.
+          $env:CODEX_NON_INTERACTIVE = '1'
+          $process = Start-Process powershell.exe -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$Installer`"" -Wait -PassThru -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
+          if ($process.ExitCode -ne 0) { throw "Codex installer exited $($process.ExitCode): $(Get-Content "$log.out", "$log.err" | Out-String)" }
+      }
+  notify: Tell the desktop session about the new PATH
+
 # The IDD's driver catalogs carry the installer's signer, which Windows prompts about unless it
 # is trusted; the silent install has nobody to answer that prompt.
 - name: Trust the Looking Glass IDD's signer for driver installation

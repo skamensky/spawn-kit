@@ -135,7 +135,8 @@ bootstrap through the guest agent; `guest-media --output <iso>` renders the CD a
 through the guest agent) for that run. The role downloads pinned, SHA-256-verified
 installers to `C:\ProgramData\spawnkit\cache` and installs the VirtIO guest tools,
 WinFsp and the virtiofs service (when `windows_share` is set), Tailscale, Chrome,
-Webex (per machine, started at sign-in by an HKLM Run value), Looking Glass's indirect display driver and NVIDIA's display driver 621.01
+Webex (per machine, started at sign-in by an HKLM Run value), Git for Windows, Claude
+Code and Codex (below), Looking Glass's indirect display driver and NVIDIA's display driver 621.01
 (driver package only, from `nvlti.inf`; when the RTX already runs another version
 it stops and points to the procedure below). It sets `windows_timezone`, keeps
 Windows Update from replacing drivers (`ExcludeWUDriversInQualityUpdate` and
@@ -151,6 +152,17 @@ reports `changed=0`. Tailscale login and the Windows license remain manual.
 Chrome, Webex and Tailscale update themselves; Google and Cisco replace the unversioned
 Chrome and Webex MSIs on each release, so a fresh install fails its hash check until
 the pin is refreshed.
+
+Claude Code and Codex are installed for the user by their vendors' own installers, so
+both update themselves: the pinned Claude Code release binary runs `install latest`
+(launcher in `%USERPROFILE%\.local\bin`), and OpenAI's pinned `install.ps1` installs the
+latest Codex (`%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`). Git for Windows gives them
+git and the Git Bash that Claude Code's Bash tool runs in; it stays at its pin. Signing
+in to Claude and Codex remains manual, and the assistant instructions and skills linked
+on Linux are not installed in Windows. Installers run in the SSH session, where a PATH
+change is not announced to the desktop, so a handler writes a user variable from a
+one-off scheduled task in the desktop session: terminals opened afterwards find `git`,
+`claude` and `codex` without signing out.
 
 Looking Glass's Windows side and the Nix client must come from the same upstream
 commit. B7 is the last release and lacks many Wayland fixes, so both run master: the
