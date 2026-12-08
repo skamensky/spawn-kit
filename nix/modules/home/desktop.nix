@@ -286,6 +286,11 @@ in
           '';
         }))
         zoom-us
+        # Lightweight screen recorder beside OBS: hardware encoding (VA-API on the iGPU, NVENC
+        # on the RTX) through the same /run/opengl-driver. On Wayland it captures through the
+        # desktop portal; KMS capture would need a setcap'd gsr-kms-server, which Nix cannot give.
+        gpu-screen-recorder
+        gpu-screen-recorder-gtk
         # Office documents open here: closer to Microsoft Office than LibreOffice, and keeps OOXML intact.
         # It bundles its own Qt, so plasma-qt.nix must not wrap it. Version 10 reached
         # nixpkgs-unstable first; take it from nixpkgs once nixos-unstable has 10.0 or later.
