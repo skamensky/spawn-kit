@@ -6,8 +6,9 @@
 }:
 let
   # Nature photos from Wikimedia Commons' featured pictures, all freely licensed (CC BY, CC BY-SA);
-  # each entry credits its author. These are Commons' 3840 px renderings; Commons can re-render
-  # one with different bytes, so a hash mismatch means re-pinning that entry, not a bad download.
+  # each entry credits its author. These are Commons' 3840 px renderings. Commons re-renders them
+  # with different bytes from one request to the next, so the pinned copies are served from this
+  # repository's wallpapers-N release; to change the set, publish a new release and point url at it.
   photos = lib.imap0 (
     i: photo:
     photo
@@ -15,7 +16,6 @@ let
       path = pkgs.fetchurl {
         name = "wallpaper-${toString i}.jpg";
         inherit (photo) url hash;
-        curlOptsList = [ "--user-agent" "spawnkit-wallpaper/1.0 (personal desktop setup)" ];
       };
     }
   ) (lib.importJSON ./wallpapers.json);
