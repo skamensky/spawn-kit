@@ -48,6 +48,8 @@
   personal.clients.docker = false;
   personal.clients.tailscale = false;
   personal.clients.taildrop = true;
+  # The inbox of cases; its service, daily bank scan and window (nix/modules/home/radar.nix).
+  personal.radar.enable = true;
 
   # Weekly money report (bank-records-automation spending/refresh.py): log into the banks that
   # need no person, rebuild the ledger, have headless Claude analysts write the report and the
@@ -62,8 +64,12 @@
       Environment = [
         "PATH=${config.home.homeDirectory}/.local/share/mise/shims:${config.home.profileDirectory}/bin:/usr/bin:/bin"
       ];
-      ExecStart = "${config.home.homeDirectory}/.local/share/mise/shims/uv run -q spending/refresh.py --send";
-      TimeoutStartSec = "2h";
+      # The lock keeps this and radar's daily bank scan from driving the banks at the same time.
+      ExecStart = "${config.personal.radar.bankLock} ${config.home.homeDirectory}/.local/share/mise/shims/uv run -q spending/refresh.py --send";
+      # Sunday's refresh is also radar's bank scan for the day: radar reads its results, and opens a
+      # case for any bank that failed, whether or not the report went out.
+      ExecStopPost = "-${config.home.profileDirectory}/bin/radar bank --no-collect";
+      TimeoutStartSec = "4h";
     };
   };
   systemd.user.timers.weekly-finances = {

@@ -1,0 +1,95 @@
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  home = config.home.homeDirectory;
+  # radar is its own project (github.com/skamensky/radar) with its own uv lockfile; this only runs
+  # it from the declared checkout. uv syncs the environment when the lockfile changed.
+  checkout = "${home}/repos/skamensky/radar";
+  radar = pkgs.writeShellScriptBin "radar" ''
+    exec ${home}/.local/share/mise/shims/uv run -q --project ${checkout} radar "$@"
+  '';
+  # mise for uv and Python, the profile for claude, tmux, gcloud and google-automation, Ubuntu for
+  # tailscale, gdbus and Chrome.
+  path = "PATH=${home}/.local/share/mise/shims:${config.home.profileDirectory}/bin:${home}/.local/bin:/usr/local/bin:/usr/bin:/bin";
+  # One bank login session at a time: the weekly money report drives the same Chrome automation.
+  bankLock = "/usr/bin/flock %t/bank-scan.lock";
+in
+{
+  options.personal.radar = {
+    enable = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Run radar, Shmuel's inbox of cases: the watching service, the daily bank scan and the window.";
+    };
+    bankLock = lib.mkOption {
+      type = lib.types.str;
+      default = bankLock;
+      readOnly = true;
+      description = "Command prefix that serializes bank logins; other bank jobs on the host use it too.";
+    };
+  };
+  config = lib.mkIf config.personal.radar.enable {
+    home.packages = [ radar ];
+    # Collects from WhatsApp, texts, calls, Gmail and voice notes, has headless Claude read each
+    # changed case, carries out presses from the window and the phone, mirrors cases to the personal
+    # Supabase project and shows reminders. It starts agents (Claude Code in tmux, each in its own
+    # systemd scope, so a restart here leaves them running) and needs the desktop session for
+    # notifications and the clipboard.
+    systemd.user.services.radar = {
+      Unit = {
+        Description = "radar: watch the channels and keep the list of what needs Shmuel";
+        ConditionPathExists = "${checkout}/pyproject.toml";
+        PartOf = [ "graphical-session.target" ];
+        After = [ "graphical-session.target" ];
+      };
+      Service = {
+        Environment = [ path ];
+        ExecStart = "${radar}/bin/radar serve";
+        Restart = "always";
+        RestartSec = 30;
+      };
+      Install.WantedBy = [ "graphical-session.target" ];
+    };
+    # The daily bank scan: bank-records-automation's refresh logs in to each bank through Chrome on
+    # the desktop session, then radar reads the new movements and notices. A bank that does not
+    # come back opens a high-priority case; there is no quiet fallback. Sunday's scan is the weekly
+    # money report's own refresh (hosts/laptop-ubuntu), which hands its results to radar afterwards.
+    systemd.user.services.radar-bank = {
+      Unit = {
+        Description = "radar: log in to the banks and read what moved";
+        ConditionPathExists = "${checkout}/pyproject.toml";
+      };
+      Service = {
+        Type = "oneshot";
+        Environment = [ path ];
+        ExecStart = "${bankLock} ${radar}/bin/radar bank";
+        TimeoutStartSec = "4h";
+      };
+    };
+    systemd.user.timers.radar-bank = {
+      Unit.Description = "Daily bank scan for radar, before the morning list";
+      Timer = {
+        OnCalendar = "Mon..Sat *-*-* 07:15:00 Asia/Jerusalem";
+        # A scan missed while the laptop slept runs on the next wake.
+        Persistent = true;
+      };
+      Install.WantedBy = [ "timers.target" ];
+    };
+    xdg.desktopEntries."tech.shmuel.radar" = lib.mkIf config.personal.desktop.enable {
+      name = "radar";
+      comment = "What needs you: messages, calls, mail and the bank as one list of cases";
+      exec = "radar ui";
+      # The window's own icon, from the checkout.
+      icon = "${checkout}/src/radar/ui/icon.svg";
+      categories = [ "Office" ];
+      settings = {
+        Keywords = "inbox;cases;todo;reminders;whatsapp;mail;";
+        StartupWMClass = "tech.shmuel.radar";
+      };
+    };
+  };
+}

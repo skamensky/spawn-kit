@@ -59,6 +59,12 @@
     "branch": "main",
     "revision": "ecde2e9c4a53b2f9abd9c038ea1371ec0736caf0"
   },
+  "radar": {
+    "path": "skamensky/radar",
+    "url": "git@github.com:skamensky/radar.git",
+    "branch": "main",
+    "revision": "224dbf936090818774d3fd0679a0b154383c7c45"
+  },
   "supa-crm": {
     "path": "SkylineCapital/supa-crm",
     "url": "git@github.com:SkylineCapital/supa-crm.git",
