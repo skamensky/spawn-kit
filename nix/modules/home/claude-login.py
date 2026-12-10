@@ -228,6 +228,34 @@ def desktop_ready():
     return result.returncode == 0 and {"Active=yes", "LockedHint=no"} <= properties
 
 
+def display_power():
+    result = subprocess.run(
+        ["kscreen-doctor", "--dpms", "show"], capture_output=True, text=True,
+        timeout=5, env=dict(os.environ, LC_ALL="C"),
+    )
+    modes = re.findall(r"(?m)^dpms mode for screen .+: (on|off)$", result.stdout)
+    if result.returncode != 0 or not modes:
+        return "unknown"
+    return "on" if "on" in modes else "off"
+
+
+def wake_display():
+    power = display_power()
+    print(f"Display power before opening Chrome: {power}.", flush=True)
+    if power != "off":
+        return
+    # Wayland Chrome can wait for compositor frames indefinitely on a powered-off output.
+    result = subprocess.run(["kscreen-doctor", "--dpms", "on"], capture_output=True, timeout=5)
+    if result.returncode != 0:
+        raise RetryableLoginError("Plasma did not accept the display wake request.")
+    for _ in range(10):
+        if display_power() == "on":
+            print("Woke the display before opening Chrome.", flush=True)
+            return
+        time.sleep(.25)
+    raise RetryableLoginError("The display did not wake for Chrome sign-in.")
+
+
 def send_keys(window, keys):
     if not (desktop_ready() and window.get_state_set().contains(Atspi.StateType.ACTIVE)):
         return False
@@ -320,6 +348,8 @@ def take_authorization_code(cli, opener, existing, marker, email):
     last_reload = started
     state = None
     reached_code_page = False
+    saw_window = False
+    saw_authorization_page = False
     consecutive_errors = 0
     while time.monotonic() < deadline:
         if cli.poll() is not None:
@@ -330,6 +360,9 @@ def take_authorization_code(cli, opener, existing, marker, email):
         try:
             with browser_step("find the temporary Chrome window"):
                 target = owned_window(existing, marker)
+                if target and not saw_window:
+                    saw_window = True
+                    print("Found the temporary Chrome window.", flush=True)
             with browser_step("read the active Chrome documents"):
                 pages = list(documents(target[1])) if target else []
             for doc, page in pages:
@@ -353,6 +386,9 @@ def take_authorization_code(cli, opener, existing, marker, email):
                     continue
 
                 current_state = manual_state(page)
+                if not saw_authorization_page:
+                    saw_authorization_page = True
+                    print("Chrome loaded the authorization page.", flush=True)
                 if state is not None and current_state != state:
                     raise LoginError("Chrome changed to a different Claude sign-in request.")
                 with browser_step("read the account and authorization controls"):
@@ -387,7 +423,11 @@ def take_authorization_code(cli, opener, existing, marker, email):
         raise RetryableLoginError("The browser did not show a code matching the Claude Code sign-in request.")
     if attempts:
         raise RetryableLoginError("Chrome did not reach Claude's authorization-code page.")
-    raise RetryableLoginError("Chrome did not expose the expected personal authorization form.")
+    if not saw_window:
+        raise RetryableLoginError("Chrome did not expose the temporary sign-in window.")
+    if not saw_authorization_page:
+        raise RetryableLoginError("The Chrome window never exposed the authorization page.")
+    raise RetryableLoginError("The Chrome authorization page never exposed the expected account and controls.")
 
 
 def wait_for_desktop(allow_wait):
@@ -404,6 +444,11 @@ def login_once(email):
     before = login_status()
     if before.get("loggedIn") and before.get("email") != email:
         raise LoginError("Claude Code is currently using a different account.")
+
+    try:
+        wake_display()
+    except subprocess.TimeoutExpired:
+        raise RetryableLoginError("Plasma did not respond to the display power request.") from None
 
     with process(
         ["claude", "auth", "login", "--claudeai"],

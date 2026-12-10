@@ -507,7 +507,9 @@ twice; its exit status, spec and agent outcome stay in `history`, and its output
 up after a missed run. It opens a Claude Code sign-in in the existing personal
 Chrome profile, checks the displayed account, and verifies the terminal login.
 If the desktop is locked, the service waits for it to unlock before opening
-Chrome. It uses Chrome's native accessibility to focus the authorization
+Chrome. If every display is powered off, it wakes the display so Chrome can
+render the authorization page. Normal Plasma display power management resumes
+afterward. It uses Chrome's native accessibility to focus the authorization
 button and sends Enter to the focused button. It passes the resulting
 single-use authorization code directly to Claude Code without using the
 clipboard. It reacquires Chrome controls when a page replaces them, reloads

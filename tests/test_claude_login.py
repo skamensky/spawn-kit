@@ -93,5 +93,29 @@ class ClaudeLoginRetryTests(unittest.TestCase):
         self.clock.sleep.assert_not_called()
 
 
+class ClaudeLoginDisplayTests(unittest.TestCase):
+    def setUp(self):
+        self.login = load_login()
+        self.command = Mock()
+        self.login["subprocess"] = self.command
+
+    def test_uses_an_already_awake_display(self):
+        self.login["display_power"] = Mock(return_value="on")
+        with patch("builtins.print"):
+            self.login["wake_display"]()
+        self.command.run.assert_not_called()
+
+    def test_wakes_and_confirms_a_powered_off_display(self):
+        power = Mock(side_effect=["off", "on"])
+        self.login["display_power"] = power
+        self.command.run.return_value.returncode = 0
+        with patch("builtins.print"):
+            self.login["wake_display"]()
+        self.command.run.assert_called_once_with(
+            ["kscreen-doctor", "--dpms", "on"], capture_output=True, timeout=5,
+        )
+        self.assertEqual(power.call_count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
