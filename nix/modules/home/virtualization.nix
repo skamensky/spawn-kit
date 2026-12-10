@@ -170,10 +170,15 @@
           };
         };
     # Plasma reads launchers (and their right-click actions) from its sycoca cache,
-    # which does not notice a launcher symlink retargeted by a switch.
+    # which does not notice a launcher symlink retargeted by a switch. The rebuild runs
+    # in the user manager, whose environment is the desktop session's: a switch from an
+    # agent shell or tmux carries another locale and data dirs, and a cache built there
+    # (broadcast to plasmashell as it finishes) left Plasma calling every launcher,
+    # the Windows pin included, invalid until plasmashell restarted.
     home.activation.refreshKdeServiceCache = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
       if [ -x /usr/bin/kbuildsycoca6 ] && [ -n "''${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-        run /usr/bin/kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+        run /usr/bin/systemd-run --user --wait --collect --quiet \
+          /usr/bin/kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
       fi
     '';
     # Pin the Windows launcher to the dock without replacing the user's own pins.
