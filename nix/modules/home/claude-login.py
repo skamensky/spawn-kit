@@ -7,6 +7,7 @@ import secrets
 import select
 import subprocess
 import sys
+import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -278,10 +279,13 @@ def authorize(window, nodes):
     ]
     if len(buttons) != 1:
         return False
-    (button,) = buttons
+    return activate_focused(window, buttons[0])
+
+
+def activate_focused(window, control):
     return (
-        button.grab_focus()
-        and button.get_state_set().contains(Atspi.StateType.FOCUSED)
+        control.grab_focus()
+        and control.get_state_set().contains(Atspi.StateType.FOCUSED)
         and send_keys(window, ["28:1", "28:0"])
     )
 
@@ -320,25 +324,217 @@ def automate(cli, email, url):
     existing = {key for key, _ in before}
     marker = f"spawn-kit Claude login {secrets.token_hex(8)}"
     marker_url = "data:text/html," + quote(f"<title>{marker}</title>")
+    google = GoogleSignIn(email)
     with process([
         "google-chrome", "--profile-directory=Default", "--new-window", url, marker_url
     ]) as opener:
         failure = None
         try:
-            take_authorization_code(cli, opener, existing, marker, email)
+            take_authorization_code(cli, opener, existing, marker, email, google)
         except LoginError as error:
             failure = error
             raise
         finally:
             try:
-                cleanup_window(existing, marker)
+                try:
+                    with browser_step("close the Google sign-in window"):
+                        google.cleanup()
+                finally:
+                    cleanup_window(existing, marker)
             except LoginError as error:
                 if failure:
                     raise LoginError(f"{failure} {error}") from None
                 raise
 
 
-def take_authorization_code(cli, opener, existing, marker, email):
+def google_popup_request(page):
+    query = parse_qs(page.query)
+    clients = query.get("client_id", [])
+    return (
+        page.scheme == "https" and page.netloc == "accounts.google.com"
+        and query.get("redirect_uri") == ["https://claude.ai/login/popup-google-auth"]
+        and frozenset(query.get("scope", [""])[0].split()) == {"openid", "profile", "email"}
+        and len(clients) == 1 and clients[0].endswith(".apps.googleusercontent.com")
+    )
+
+
+class GoogleSignIn:
+    def __init__(self, email):
+        self.email = email
+        self.before = None
+        self.popup = None
+        self.selected = False
+        self.continued = False
+        self.launch_attempts = 0
+        self.last_launch = 0
+
+    def start(self, window, doc, page, expected_state):
+        query = parse_qs(page.query)
+        returns = query.get("returnTo", [])
+        if len(returns) != 1:
+            raise LoginError("Claude's sign-in page was not linked to this authorization request.")
+        destination = urlsplit(returns[0])
+        if destination.scheme or destination.netloc or destination.path != "/oauth/authorize":
+            raise LoginError("Claude's sign-in page led to an unexpected destination.")
+        state = manual_state(destination)
+        if expected_state is not None and state != expected_state:
+            raise LoginError("Claude opened a different authorization request.")
+        if (
+            self.popup or self.selected or self.browser_account_chooser(window)
+            or self.launch_attempts >= 3 or time.monotonic() - self.last_launch < 5
+        ):
+            return state
+        nodes = list(walk(doc))
+        buttons = [
+            node for node in nodes
+            if node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_name() == "Continue with Google"
+        ]
+        if len(buttons) != 1:
+            return state
+        if self.before is None:
+            self.before = {key for key, _ in windows()}
+        button = buttons[0]
+        if self.launch_attempts == 0:
+            launched = action(nodes, "Continue with Google")
+        else:
+            launched = (
+                button.grab_focus()
+                and button.get_state_set().contains(Atspi.StateType.FOCUSED)
+                and send_keys(window, ["57:1", "57:0"])
+            )
+        if launched:
+            self.launch_attempts += 1
+            self.last_launch = time.monotonic()
+            print(f"Opened Google sign-in from Claude ({self.launch_attempts}/3).", flush=True)
+        return state
+
+    def follow(self, browser_key, browser_window):
+        if self.before is None or self.browser_account_chooser(browser_window):
+            return
+        candidates = []
+        for key, window in windows():
+            if key[0] != browser_key[0] or key in self.before or (self.popup and key != self.popup):
+                continue
+            for doc, page in documents(window):
+                if google_popup_request(page) or (key == self.popup and page.scheme == "https" and page.netloc == "accounts.google.com"):
+                    candidates.append((key, window, doc, page))
+        if not candidates:
+            return
+        if len(candidates) != 1:
+            raise LoginError("Could not identify the Google sign-in window for this Claude request.")
+        self.popup, window, doc, page = candidates[0]
+        nodes = list(walk(doc))
+        names = " ".join(" ".join(node.get_name().split()) for node in nodes).casefold().replace("’", "'")
+        if "/challenge/" in page.path or "/signin/identifier" in page.path:
+            raise LoginError("Google needs an interactive sign-in or account verification.")
+        if page.path.endswith("/accountchooser") and "choose an account" in names and not self.selected:
+            match = re.compile(rf"(?:.+ )?{re.escape(self.email)}", re.IGNORECASE)
+            choices = [
+                node for node in nodes
+                if node.get_role_name() in {"link", "button", "push button"}
+                and match.fullmatch(" ".join(node.get_name().split()))
+            ]
+            if len(choices) != 1:
+                raise LoginError("Google did not offer the expected personal account.")
+            if activate_focused(window, choices[0]):
+                self.selected = True
+                print("Selected the expected existing Google account.", flush=True)
+        elif self.selected and not self.continued and page.path == "/signin/oauth/v3/consent":
+            if "you're signing back in to claude" in names and self.email.casefold() in names:
+                buttons = [
+                    node for node in nodes
+                    if node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_name() == "Continue"
+                ]
+                if len(buttons) == 1 and activate_focused(window, buttons[0]):
+                    self.continued = True
+                    print("Confirmed Google's returning sign-in to Claude.", flush=True)
+            elif "wants to access" in names or "select what claude can access" in names:
+                raise LoginError("Google displayed an access request that needs review.")
+
+    def browser_account_chooser(self, window):
+        dialogs = [
+            node for node in walk(window, descend_into_web=False)
+            if node.get_role() == Atspi.Role.DIALOG
+            and node.get_name() == "Continue to claude.ai with google.com"
+            and node.get_state_set().contains(Atspi.StateType.SHOWING)
+        ]
+        if not dialogs:
+            return False
+        if len(dialogs) != 1:
+            raise LoginError("Chrome showed more than one Google account chooser.")
+        if self.selected:
+            return True
+        nodes = list(walk(dialogs[0]))
+        account = re.compile(rf"(?:.+ )?{re.escape(self.email)}", re.IGNORECASE)
+        choices = [
+            node.get_name() for node in nodes
+            if node.get_role() == Atspi.Role.PUSH_BUTTON
+            and account.fullmatch(" ".join(node.get_name().split()))
+        ]
+        if len(choices) == 1 and action(nodes, choices[0]):
+            self.selected = True
+            print("Selected the expected account in Chrome's Google chooser.", flush=True)
+        return True
+
+    def cleanup(self):
+        if self.popup is None:
+            return
+        for _ in range(6):
+            try:
+                window = next((window for key, window in windows() if key == self.popup), None)
+                if window is None:
+                    return
+                if any(
+                    page.scheme == "https" and (
+                        page.netloc == "accounts.google.com"
+                        or (page.netloc == "claude.ai" and page.path == "/login/popup-google-auth")
+                    )
+                    for _, page in documents(window)
+                ):
+                    close_google_popup(self.popup[0], window.get_name())
+            except GLib.Error:
+                pass
+            time.sleep(.25)
+        if self.popup in {key for key, _ in windows()}:
+            raise LoginError("Chrome did not close the temporary Google sign-in window.")
+
+
+def close_google_popup(pid, caption):
+    # Chrome's accessibility Close action can return true without closing this popup.
+    script = f"""
+const targets = workspace.windowList().filter(w => w.pid === {pid} && w.caption === {json.dumps(caption)});
+if (targets.length === 1) targets[0].closeWindow();
+"""
+    name = "spawnkit-claude-google-close-" + secrets.token_hex(4)
+    bus = ["qdbus6", "org.kde.KWin"]
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".js", dir=os.environ["XDG_RUNTIME_DIR"],
+    ) as script_file:
+        script_file.write(script)
+        script_file.flush()
+        try:
+            load = subprocess.run(
+                [*bus, "/Scripting", "org.kde.kwin.Scripting.loadScript", script_file.name, name],
+                capture_output=True, text=True, timeout=3,
+            )
+            script_id = load.stdout.strip()
+            if load.returncode != 0 or not script_id.isdigit():
+                return
+            try:
+                subprocess.run(
+                    [*bus, f"/Scripting/Script{script_id}", "org.kde.kwin.Script.run"],
+                    capture_output=True, timeout=3,
+                )
+            finally:
+                subprocess.run(
+                    [*bus, "/Scripting", "org.kde.kwin.Scripting.unloadScript", name],
+                    capture_output=True, timeout=3,
+                )
+        except (OSError, subprocess.TimeoutExpired):
+            return
+
+
+def take_authorization_code(cli, opener, existing, marker, email, google):
     expected_account = re.compile(rf"Logged in as {re.escape(email)}(?=\s|$)")
     started = time.monotonic()
     deadline = started + 90
@@ -363,12 +559,15 @@ def take_authorization_code(cli, opener, existing, marker, email):
                 if target and not saw_window:
                     saw_window = True
                     print("Found the temporary Chrome window.", flush=True)
+            with browser_step("read the existing Google sign-in"):
+                if target:
+                    google.follow(target[0], target[1])
             with browser_step("read the active Chrome documents"):
                 pages = list(documents(target[1])) if target else []
             for doc, page in pages:
                 if page.scheme != "https":
                     continue
-                if page.netloc == "platform.claude.com" and page.path == "/oauth/code/callback" and state:
+                if page.netloc == "platform.claude.com" and page.path == "/oauth/code/callback" and state and attempts:
                     reached_code_page = True
                     with browser_step("read the authorization code"):
                         code = displayed_code(doc, state)
@@ -379,9 +578,13 @@ def take_authorization_code(cli, opener, existing, marker, email):
                 if page.netloc != "claude.ai":
                     continue
                 with browser_step("check the Claude authorization page"):
-                    needs_sign_in = page.path == "/login" or "Just a moment" in doc.get_name()
-                if needs_sign_in:
-                    raise LoginError("The personal Chrome profile needs to sign in to Claude or verify the browser.")
+                    needs_verification = "Just a moment" in doc.get_name()
+                if needs_verification:
+                    raise LoginError("Claude asked to verify the browser.")
+                if page.path == "/login":
+                    with browser_step("start Google sign-in from the Claude authorization window"):
+                        state = google.start(target[1], doc, page, state)
+                    continue
                 if page.path != "/oauth/authorize" or not parse_qs(page.query):
                     continue
 
@@ -391,6 +594,7 @@ def take_authorization_code(cli, opener, existing, marker, email):
                     print("Chrome loaded the authorization page.", flush=True)
                 if state is not None and current_state != state:
                     raise LoginError("Chrome changed to a different Claude sign-in request.")
+                state = current_state
                 with browser_step("read the account and authorization controls"):
                     nodes = list(walk(doc))
                     names = " ".join(" ".join(node.get_name().split()) for node in nodes)

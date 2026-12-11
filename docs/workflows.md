@@ -514,8 +514,9 @@ button and sends Enter to the focused button. It passes the resulting
 single-use authorization code directly to Claude Code without using the
 clipboard. It reacquires Chrome controls when a page replaces them, reloads
 an incomplete page up to twice, and starts a fresh sign-in up to three times
-on transient failures. It stops for an unexpected account, a permissions
-change, or a browser verification prompt. Check the service journal for the
+on transient failures. If Claude needs to sign in again, the job selects the
+configured personal Google account from Chrome's existing session. It stops
+for an unexpected account, a permissions change, or a verification prompt. Check the service journal for the
 failed step and the attempt number.
 
 ```bash
