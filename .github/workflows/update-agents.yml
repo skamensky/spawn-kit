@@ -12,7 +12,7 @@ jobs:
   update:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node 24)
       - uses: cachix/install-nix-action@3c6342b75005b9cc7c7d4069c3e9179247c89012
         with:
           extra_nix_config: |
@@ -36,4 +36,12 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -am "Update assistant CLIs: $versions"
-          git push
+          # Validation takes ~25 minutes and main often moves meanwhile: replay the
+          # lockfile commit onto the new main. A conflict means main changed
+          # flake.lock itself; the rebase then fails and the next run starts fresh.
+          for attempt in 1 2 3 4 5; do
+            git push && exit 0
+            echo "Push rejected (attempt $attempt); rebasing onto origin/main"
+            git pull --rebase origin main
+          done
+          exit 1
