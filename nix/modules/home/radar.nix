@@ -54,6 +54,22 @@ in
       };
       Install.WantedBy = [ "graphical-session.target" ];
     };
+    # The web app's design agent: one long Claude Code session in the radar checkout that hears each
+    # feedback note from radar.shmuel.tech as it is sent, changes web/, deploys a new version to the
+    # personal VM (gcloud over IAP) and answers on the note. It needs no desktop session.
+    systemd.user.services.radar-web-agent = {
+      Unit = {
+        Description = "radar: change the web app from Shmuel's feedback notes";
+        ConditionPathExists = "${checkout}/web/package.json";
+      };
+      Service = {
+        Environment = [ path ];
+        ExecStart = "${radar}/bin/radar web serve";
+        Restart = "always";
+        RestartSec = 30;
+      };
+      Install.WantedBy = [ "default.target" ];
+    };
     # The daily bank scan: bank-records-automation's refresh logs in to each bank through Chrome on
     # the desktop session, then radar reads the new movements and notices. A bank that does not
     # come back opens a high-priority case; there is no quiet fallback. Sunday's scan is the weekly
