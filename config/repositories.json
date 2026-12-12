@@ -70,5 +70,11 @@
     "url": "git@github.com:SkylineCapital/supa-crm.git",
     "branch": "master",
     "revision": "5fdaf5fc7d795995d5fb0d0e3e7aa7247e3d0010"
+  },
+  "youtube-history": {
+    "path": "skamensky/youtube-history",
+    "url": "git@github.com:skamensky/youtube-history.git",
+    "branch": "main",
+    "revision": "a208d0f30bfd72475b98f1e78913be7dc9c86bb6"
   }
 }

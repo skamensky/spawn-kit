@@ -9,6 +9,7 @@
     "photo-search"
     "form-ql"
     "supa-crm"
+    "youtube-history"
   ];
   personal.tools.googleAutomation = true;
   personal.shell.secrets = {

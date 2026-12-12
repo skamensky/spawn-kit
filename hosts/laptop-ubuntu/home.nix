@@ -81,6 +81,32 @@
     Install.WantedBy = [ "timers.target" ];
   };
 
+  # YouTube watch and search history (github.com/skamensky/youtube-history): a Google Takeout export
+  # of YouTube history alone lands in Drive every month; this imports each new zip into
+  # ~/.local/share/youtube-history/history.db. The Takeout schedule lasts a year and is renewed by hand.
+  systemd.user.services.youtube-history = {
+    Unit = {
+      Description = "Import new YouTube history Takeout exports from Drive";
+      ConditionPathExists = "${config.home.homeDirectory}/repos/skamensky/youtube-history/pyproject.toml";
+    };
+    Service = {
+      Type = "oneshot";
+      Environment = [
+        "PATH=${config.home.homeDirectory}/.local/share/mise/shims:${config.home.profileDirectory}/bin:/usr/bin:/bin"
+      ];
+      ExecStart = "${config.home.homeDirectory}/.local/share/mise/shims/uv run -q --project ${config.home.homeDirectory}/repos/skamensky/youtube-history youtube-history sync";
+    };
+  };
+  systemd.user.timers.youtube-history = {
+    Unit.Description = "Daily check for a new YouTube history Takeout export";
+    Timer = {
+      OnCalendar = "*-*-* 10:00:00 Asia/Jerusalem";
+      Persistent = true;
+      RandomizedDelaySec = "30min";
+    };
+    Install.WantedBy = [ "timers.target" ];
+  };
+
   # The jachnun-heaven flythrough renders at night on the GPU: the timer starts it at 23:00, it resumes
   # from the last finished frame, gives way to the VM and other GPU users, and exits at 08:00. systemd
   # restarts it if it is killed; exit 2 means the scene itself failed and restarting would not help.
