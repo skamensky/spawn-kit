@@ -289,6 +289,7 @@ in
         (brave.override { enableVulkan = true; })
         vscode
         copyq
+        (plasmaQt qbittorrent)
         (if config.personal.desktop.session == "x11" then xclip else wl-clipboard)
       ]
       ++ lib.optional config.personal.desktop.plasma pasteTool
