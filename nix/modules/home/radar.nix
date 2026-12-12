@@ -98,7 +98,9 @@ in
     xdg.desktopEntries."tech.shmuel.radar" = lib.mkIf config.personal.desktop.enable {
       name = "radar";
       comment = "What needs you: messages, calls, mail and the bank as one list of cases";
-      exec = "radar ui";
+      # A case's link (radar://case/12, which radar.shmuel.tech/case/12 hands to the laptop) brings the window forward on it.
+      exec = "radar ui %u";
+      mimeType = [ "x-scheme-handler/radar" ];
       # The window's own icon, from the checkout.
       icon = "${checkout}/src/radar/ui/icon.svg";
       categories = [ "Office" ];
@@ -106,6 +108,9 @@ in
         Keywords = "inbox;cases;todo;reminders;whatsapp;mail;";
         StartupWMClass = "tech.shmuel.radar";
       };
+    };
+    xdg.mimeApps.defaultApplications = lib.mkIf config.personal.desktop.enable {
+      "x-scheme-handler/radar" = "tech.shmuel.radar.desktop";
     };
   };
 }
