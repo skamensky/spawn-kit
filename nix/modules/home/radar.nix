@@ -51,6 +51,11 @@ in
         ExecStart = "${radar}/bin/radar serve";
         Restart = "always";
         RestartSec = 30;
+        # A stop reaches only the main process (uv hands it to radar), so the model calls of commands
+        # already running are not cut off: radar takes no new command and lets those finish (at most
+        # its stop_grace_s, longer than a model call may take), then exits. What is left is killed after.
+        KillMode = "mixed";
+        TimeoutStopSec = 240;
       };
       Install.WantedBy = [ "graphical-session.target" ];
     };
