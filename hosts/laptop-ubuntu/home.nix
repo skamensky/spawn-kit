@@ -50,6 +50,7 @@
   personal.clients.taildrop = true;
   # The inbox of cases; its service, daily bank scan and window (nix/modules/home/radar.nix).
   personal.radar.enable = true;
+  personal.arnonaBot.enable = true;
 
   # Weekly money report (bank-records-automation spending/refresh.py): log into the banks that
   # need no person, rebuild the ledger, have headless Claude analysts write the report and the
