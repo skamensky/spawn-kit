@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=spawn-kit
+Description=The firmware logo and spinner, with the boot or shutdown steps that are taking a while
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/spawnkit
+ScriptFile=/usr/share/plymouth/themes/spawnkit/spawnkit.script

@@ -25,7 +25,7 @@ host = module('host_state', 'ansible/roles/base/files/host-state.py')
 # The runner's splash progress goes to a scratch directory, never the machine's /run.
 os.environ['SPAWNKIT_BOOT_STATUS_DIR'] = tempfile.mkdtemp(prefix='boot-status-')
 next_boot = module('next_boot', 'ansible/roles/base/files/next-boot.py')
-boot_status = module('boot_status', 'ansible/roles/base/files/boot-status.py')
+boot_status = module('boot_status', 'ansible/roles/boot_splash/files/boot-status.py')
 guard = module('gpu_guard', 'ansible/roles/gpu_handoff/files/gpu-guard.py')
 cli = module('host_config', 'scripts/host-config.py')
 
@@ -358,29 +358,70 @@ class NextBoot(unittest.TestCase):
             log = Path(tmp) / 'log'
             log.write_text('Building initial module nvidia\nBuilding module(s)......\n\n')
             next_boot.progress('restore-nvidia', log)
-            self.assertEqual(next_boot.STATUS.read_text(),
-                             'Do not power off: restore-nvidia: Building module(s)......')
+            self.assertEqual(json.loads(next_boot.STATUS.read_text()),
+                             {'label': 'Next-boot task restore-nvidia', 'key': 'restore-nvidia',
+                              'detail': 'Building module(s)......', 'keep_power': True})
             next_boot.progress(None, None)
             self.assertFalse(next_boot.STATUS.exists())
 
 
 class BootStatus(unittest.TestCase):
-    def test_the_splash_names_the_longest_slow_job(self):
-        running = [('7', 'systemd-fsck@x.service', 'start'), ('9', 'gpu-manager.service', 'start'),
-                   ('12', 'libvirt-guests.service', 'stop')]
-        seen = {'7': 100.0, '9': 90.0, '12': 101.5}
+    def board(self, history=None, overrides=None):
         names = {'gpu-manager.service': 'Detect the available GPUs', 'systemd-fsck@x.service': 'File System Check'}
-        line = boot_status.line(running, seen, 103.0, names.get, lambda unit: '')
-        self.assertEqual(line, 'Starting Detect the available GPUs... 13s (+1 more)')
-        self.assertEqual(boot_status.line(running, seen, 92.0, names.get, lambda unit: ''), '')
+        saved = []
+        board = boot_status.Board(history or {}, lambda unit: names.get(unit, unit),
+                                  lambda unit: (overrides or {}).get(unit, {}), save=saved.append)
+        return board, saved
 
-    def test_a_unit_can_supply_its_own_line(self):
-        running = [('3', 'spawnkit-next-boot.service', 'start')]
-        detail = {'spawnkit-next-boot.service': 'Do not power off: restore: Building module(s)...'}.get
-        self.assertEqual(boot_status.line(running, {'3': 0.0}, 75.0, str, lambda u: detail(u, '')),
-                         'Do not power off: restore: Building module(s)... 75s')
-        long = boot_status.line(running, {'3': 0.0}, 75.0, str, lambda unit: 'x' * 200)
-        self.assertEqual(len(long), boot_status.WIDTH)
+    def rows(self, status):
+        self.assertTrue(status.startswith('spawnkit^'))
+        warning, *rows = status[len('spawnkit^'):].split('|')
+        return warning, [row.split('^') for row in rows]
+
+    def test_slow_steps_are_listed_running_first_then_finished(self):
+        board, saved = self.board({'start systemd-fsck@x.service': [10, 12, 10]})
+        board.tick([('7', 'systemd-fsck@x.service', 'start'), ('9', 'gpu-manager.service', 'start')], 0.0)
+        self.assertEqual(self.rows(board.tick([('7', 'systemd-fsck@x.service', 'start'),
+                                               ('9', 'gpu-manager.service', 'start')], 2.0)), ('', []))
+        warning, rows = self.rows(board.tick([('7', 'systemd-fsck@x.service', 'start'),
+                                              ('9', 'gpu-manager.service', 'start')], 5.0))
+        self.assertEqual(rows, [['r', '50', 'Starting File System Check', '5s of ~10s', ''],
+                                ['r', '-1', 'Starting Detect the available GPUs', '5s', '']])
+        warning, rows = self.rows(board.tick([('7', 'systemd-fsck@x.service', 'start')], 14.0))
+        self.assertEqual(rows, [['r', '-1', 'Starting File System Check', '14s, usually 10s', ''],
+                                ['d', '100', 'Starting Detect the available GPUs', '14s', '']])
+        self.assertEqual(saved[-1]['start gpu-manager.service'], [14])
+
+    def test_quick_steps_are_neither_listed_nor_remembered(self):
+        board, saved = self.board()
+        board.tick([('7', 'gpu-manager.service', 'start')], 0.0)
+        self.assertEqual(board.tick([], 2.0), 'spawnkit^')
+        self.assertEqual(saved, [])
+
+    def test_history_keeps_the_latest_durations(self):
+        board, saved = self.board({'stop libvirt-guests.service': [1, 2, 3, 4, 5]})
+        board.tick([('3', 'libvirt-guests.service', 'stop')], 0.0)
+        board.tick([], 40.0)
+        self.assertEqual(saved[-1]['stop libvirt-guests.service'], [2, 3, 4, 5, 40])
+
+    def test_a_unit_can_describe_itself_and_ask_to_keep_power(self):
+        overrides = {'spawnkit-next-boot.service': {
+            'label': 'Next-boot task restore', 'key': 'restore', 'detail': 'Building | module(s)^...',
+            'keep_power': True}}
+        board, _ = self.board({'restore': [200]}, overrides)
+        board.tick([('3', 'spawnkit-next-boot.service', 'start')], 0.0)
+        warning, rows = self.rows(board.tick([('3', 'spawnkit-next-boot.service', 'start')], 75.0))
+        self.assertEqual(warning, 'Do not power off until this finishes')
+        self.assertEqual(rows, [['r', '37', 'Next-boot task restore', '1:15 of ~3:20', 'Building / module(s) ...']])
+
+    def test_long_lists_are_capped(self):
+        board, _ = self.board()
+        running = [(str(n), f'unit{n}.service', 'start') for n in range(5)]
+        board.tick(running, 0.0)
+        _, rows = self.rows(board.tick(running, 4.0))
+        self.assertEqual([row[0] for row in rows], ['r', 'r', 'm'])
+        self.assertEqual(rows[-1][2], 'and 3 more')
+        self.assertEqual(len(boot_status.clean('x' * 200)), boot_status.WIDTH)
 
 
 class Selection(unittest.TestCase):

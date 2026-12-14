@@ -149,14 +149,14 @@ def last_line(log):
 
 
 def progress(name, log):
-    """The line spawnkit-boot-status shows on the boot splash while a task runs (None clears it)."""
+    """How spawnkit-boot-status lists the running task on the boot splash (None clears it)."""
     try:
         if name is None:
             STATUS.unlink(missing_ok=True)
             return
         STATUS.parent.mkdir(parents=True, exist_ok=True)
-        latest = last_line(log)
-        STATUS.write_text(f"Do not power off: {name}" + (f": {latest[-60:]}" if latest else ""))
+        STATUS.write_text(json.dumps({"label": f"Next-boot task {name}", "key": name,
+                                      "detail": last_line(log)[-70:], "keep_power": True}))
     except OSError:
         pass
 

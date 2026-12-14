@@ -16,6 +16,7 @@ passwordless_sudo: true
 desktop_session: wayland
 # Trial (migration D7); GNOME stays installed as the fallback session.
 plasma: true
+boot_splash: true
 default_session: plasma
 virtualization: true
 iommu: true

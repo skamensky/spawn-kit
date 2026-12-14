@@ -38,6 +38,8 @@ nvidia_driver_package: ""
 nvidia_prime: ""
 # GDM session type: "x11" pins Xorg, "wayland" removes that pin, empty leaves GDM alone.
 desktop_session: ""
+# Boot and shutdown splash that lists slow steps (spawnkit Plymouth theme and status watcher).
+boot_splash: false
 # KDE Plasma 6 as a second session in GDM, without SDDM or the Kubuntu app set.
 plasma: false
 # Session GDM preselects for the user, such as "plasma" or "ubuntu"; empty leaves it alone.

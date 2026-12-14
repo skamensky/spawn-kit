@@ -502,15 +502,26 @@ twice; its exit status, spec and agent outcome stay in `history`, and its output
 `/var/lib/spawnkit/next-boot/history/<id>/log` and `journalctl -u spawnkit-next-boot`.
 A task killed mid-run (the machine powered off during a slow module build) keeps the
 status `interrupted` and waits for the agent like a failed one. While a command runs,
-the boot splash shows "Do not power off: <task>: <latest log line> <seconds>".
+the boot splash lists it with its latest log line and warns not to power off.
 
-The splash line comes from `spawnkit-boot-status` (base role), which watches systemd's
-job queue at boot and at shutdown and names any job that has run for more than three
-seconds: a file system check, a disk that has not appeared, `gpu-manager`, the
-Windows VM shutting down, a slow user service. A unit supplies a better line by writing
-it to `/run/spawnkit/boot-status/<unit>`. `spawnkit-boot-status jobs` lists the running
-jobs. Esc on the splash still switches to the full text console. Checks inside the
-initramfs (the root file system's fsck) run before the watcher starts.
+The boot and shutdown splash is the `spawnkit` Plymouth theme (`boot_splash` role, host
+flag `boot_splash`). The firmware's logo stays where the firmware drew it and fades into
+a coloured copy (drawn from the ACPI BGRT image by `spawnkit-boot-status art`) that a
+band of light crosses every few seconds. Under the spinner, `spawnkit-boot-status watch`
+lists every systemd job that has run for more than three seconds, at boot and at
+shutdown: a file system check, a disk that has not appeared, `gpu-manager`, the Windows
+VM shutting down, a slow user service. Running steps come first, each with a bar filled
+from the median of its last five durations (kept in
+`/var/lib/spawnkit/boot-status/durations.json`; a step with no history gets a sweeping
+bar); finished steps follow with a green check. A unit describes itself better by
+writing JSON (`label`, `detail`, `key`, `keep_power`) to `/run/spawnkit/boot-status/<unit>`.
+`spawnkit-boot-status jobs` lists the running jobs.
+
+`sudo spawnkit-boot-status preview [--shutdown] [--record clip.mp4]` plays a sample boot
+on the installed theme on a hidden Xvfb display and can film it. The theme lives in the
+initramfs, so the role rebuilds it whenever the theme changes. Esc on the splash still
+switches to the full text console. Checks inside the initramfs (the root file system's
+fsck) run before the watcher starts.
 
 ## 15 Refresh Claude Code sign-in on the laptop
 

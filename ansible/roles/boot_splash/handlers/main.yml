@@ -1,0 +1,6 @@
+---
+# The splash runs from the initramfs, so a theme change shows only after every installed
+# kernel's initramfs is rebuilt.
+- name: Rebuild the initramfs
+  ansible.builtin.command: update-initramfs -u -k all
+  changed_when: true

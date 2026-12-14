@@ -1,0 +1,113 @@
+---
+# Ubuntu's splash is a bare spinner, so a slow boot or shutdown looks hung and invites the power
+# key (which killed a driver rebuild on 2026-12-14). The spawnkit theme keeps the firmware's logo
+# where the firmware drew it, coloured, and lists under its spinner the steps that run for more
+# than a few seconds, which spawnkit-boot-status sends it at boot and again at shutdown.
+- name: Install what the theme is drawn with and what previews it
+  # python3-pil draws the spinner and logo frames; plymouth-x11, xvfb and ffmpeg let
+  # `spawnkit-boot-status preview` play the theme on a hidden display and film it.
+  ansible.builtin.apt:
+    name: [python3-pil, plymouth-x11, xvfb, ffmpeg]
+    state: present
+- name: Create the spawnkit splash theme directory
+  ansible.builtin.file:
+    path: /usr/share/plymouth/themes/spawnkit
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+- name: Install the spawnkit splash theme's fixed files
+  ansible.builtin.copy:
+    src: "theme/{{ item }}"
+    dest: "/usr/share/plymouth/themes/spawnkit/{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: [spawnkit.plymouth, check.png, bar-track.png, bar-fill.png]
+  notify: Rebuild the initramfs
+- name: Install the boot splash status watcher
+  ansible.builtin.copy:
+    src: boot-status.py
+    dest: /usr/local/libexec/spawnkit/boot-status.py
+    owner: root
+    group: root
+    mode: '0755'
+- name: Draw the theme's spinner and this machine's coloured firmware logo
+  # The logo is drawn from the firmware's own (ACPI BGRT), so each machine gets its own.
+  ansible.builtin.command: /usr/local/libexec/spawnkit/boot-status.py art --out /usr/share/plymouth/themes/spawnkit
+  register: boot_splash_art
+  changed_when: (boot_splash_art.stdout | from_json).changed
+  notify: Rebuild the initramfs
+  # A check run draws nothing, so it has no geometry to fill in.
+  when: not ansible_check_mode
+- name: Install the spawnkit splash script
+  ansible.builtin.template:
+    src: spawnkit.script.j2
+    dest: /usr/share/plymouth/themes/spawnkit/spawnkit.script
+    owner: root
+    group: root
+    mode: '0644'
+  vars:
+    boot_splash_logo: "{{ (boot_splash_art.stdout | from_json).logo }}"
+  notify: Rebuild the initramfs
+  # A check run draws nothing, so it has no geometry to fill in.
+  when: not ansible_check_mode
+- name: Make the spawnkit theme the default splash
+  ansible.builtin.shell: |
+    set -eu
+    theme=/usr/share/plymouth/themes/spawnkit/spawnkit.plymouth
+    [ "$(update-alternatives --query default.plymouth | sed -n 's/^Value: //p')" = "$theme" ] && exit 0
+    update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth "$theme" 200
+    update-alternatives --set default.plymouth "$theme"
+    echo changed
+  register: splash_default
+  changed_when: "'changed' in splash_default.stdout"
+  notify: Rebuild the initramfs
+- name: Put the boot status watcher on the administrator's path
+  ansible.builtin.file:
+    src: /usr/local/libexec/spawnkit/boot-status.py
+    dest: /usr/local/sbin/spawnkit-boot-status
+    state: link
+    force: true
+- name: List slow jobs on the boot and shutdown splash
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: |
+      [Unit]
+      Description={{ item.description }}
+      DefaultDependencies=no
+      {{ item.unit }}
+
+      [Service]
+      ExecStart=/usr/local/libexec/spawnkit/boot-status.py watch
+
+      [Install]
+      WantedBy={{ item.wanted_by }}
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    # Starts with the splash and ends when it quits; the shutdown watcher takes over at shutdown.
+    - name: spawnkit-boot-status.service
+      description: List slow boot jobs on the splash (Spawnkit)
+      unit: |-
+        After=plymouth-start.service
+        Conflicts=shutdown.target
+        Before=shutdown.target
+      wanted_by: sysinit.target
+    # Runs until the final kill, after the desktop has gone and the shutdown splash is up.
+    - name: spawnkit-shutdown-status.service
+      description: List slow shutdown jobs on the splash (Spawnkit)
+      unit: |-
+        After=plymouth-poweroff.service plymouth-reboot.service plymouth-halt.service plymouth-kexec.service
+      wanted_by: poweroff.target reboot.target halt.target kexec.target
+  loop_control:
+    label: "{{ item.name }}"
+  register: boot_status_units
+- name: Enable the splash status watchers
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    daemon_reload: "{{ boot_status_units is changed }}"
+  loop: [spawnkit-boot-status.service, spawnkit-shutdown-status.service]
+  when: not ansible_check_mode
