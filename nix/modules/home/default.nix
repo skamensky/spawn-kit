@@ -27,6 +27,7 @@
     ./facebook.nix
     ./keyboard-remote.nix
     ./disk-usage.nix
+    ./stutter-watch.nix
     ./events.nix
     ./plasma.nix
     ./notes.nix
