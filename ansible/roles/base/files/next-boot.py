@@ -12,7 +12,9 @@
 
 A command runs once, as root, after the local file systems and before the login screen, without
 the network. Each task leaves the queue before it starts, so one that fails or hangs the boot is
-never repeated; its log and status stay in the history.
+never repeated; its log and status stay in the history. A task whose run is killed (the machine
+powered off mid-task) keeps the status "interrupted" and waits for an agent like a failed one.
+While a command runs, the boot splash says so, so a slow module build does not look like a hang.
 
 A spec is Markdown for an agent: the goal, how to verify it, and what to do when the command
 failed. After login, spawnkit-next-boot-agent.service (Home Manager) opens the Spawnkit Agent on
@@ -102,7 +104,12 @@ def run(state):
         (queue_dir(state) / task["id"]).rename(done)
         command, status, started = task["command"], None, now()
         if command:
+            # Recorded before it starts: if the run is killed (a power-off during a slow module
+            # build), the task still reads as interrupted and waits for an agent at the next login.
+            update(done, {"started": started, "status": "interrupted", "agent": "pending"})
             print(f"spawnkit-next-boot: {task['id']}: {' '.join(command)}", flush=True)
+            notice = f"Spawnkit is finishing '{task['name']}' before login. Do not power off."
+            splash("display-message", notice)
             with open(done / "log", "w") as log:
                 try:
                     status = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=log,
@@ -112,6 +119,7 @@ def run(state):
                     status = 127
             print(f"spawnkit-next-boot: {task['id']}: exit {status}", flush=True)
             failures += status != 0
+            splash("hide-message", notice)
         agent = "pending" if task.get("spec") or status else "none"
         result = {"started": started, "finished": now(), "status": status, "agent": agent}
         update(done, result)
@@ -120,6 +128,13 @@ def run(state):
     for old in finished[:-HISTORY_KEPT]:
         shutil.rmtree(old)
     return failures
+
+
+def splash(action, text):
+    """Show or hide a line on the boot splash, so a long task does not look like a hung boot."""
+    if shutil.which("plymouth"):
+        subprocess.run(["plymouth", action, f"--text={text}"], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def update(task_dir, fields):

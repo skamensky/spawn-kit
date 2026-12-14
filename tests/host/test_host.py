@@ -337,6 +337,19 @@ class NextBoot(unittest.TestCase):
             with self.assertRaises(ValueError):
                 next_boot.resolve(state, waiting[0]['id'])
 
+    def test_a_killed_task_waits_for_an_agent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            next_boot.add(state, 'restore', [sys.executable, '-c', ''])
+            killed = SystemExit('SIGTERM')
+            with patch.object(next_boot, "splash"), \
+                    patch.object(next_boot.subprocess, "run", side_effect=killed):
+                with self.assertRaises(SystemExit):
+                    next_boot.run(state)
+            self.assertEqual(next_boot.queued(state), [])
+            self.assertEqual([(t['name'], t['status']) for t in next_boot.agent_queue(state)],
+                             [('restore', 'interrupted')])
+
 
 class Selection(unittest.TestCase):
     def test_commands_default_to_the_enclosing_checkout(self):
