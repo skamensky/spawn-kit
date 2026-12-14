@@ -14,7 +14,8 @@ A command runs once, as root, after the local file systems and before the login 
 the network. Each task leaves the queue before it starts, so one that fails or hangs the boot is
 never repeated; its log and status stay in the history. A task whose run is killed (the machine
 powered off mid-task) keeps the status "interrupted" and waits for an agent like a failed one.
-While a command runs, the boot splash says so, so a slow module build does not look like a hang.
+While a command runs, spawnkit-boot-status shows its name and latest log line on the boot splash,
+so a slow module build does not look like a hang.
 
 A spec is Markdown for an agent: the goal, how to verify it, and what to do when the command
 failed. After login, spawnkit-next-boot-agent.service (Home Manager) opens the Spawnkit Agent on
@@ -33,6 +34,7 @@ from pathlib import Path
 
 STATE = Path("/var/lib/spawnkit/next-boot")
 HISTORY_KEPT = 50
+STATUS = Path(os.environ.get("SPAWNKIT_BOOT_STATUS_DIR", "/run/spawnkit/boot-status")) / "spawnkit-next-boot.service"
 
 
 def now():
@@ -108,18 +110,19 @@ def run(state):
             # build), the task still reads as interrupted and waits for an agent at the next login.
             update(done, {"started": started, "status": "interrupted", "agent": "pending"})
             print(f"spawnkit-next-boot: {task['id']}: {' '.join(command)}", flush=True)
-            notice = f"Spawnkit is finishing '{task['name']}' before login. Do not power off."
-            splash("display-message", notice)
             with open(done / "log", "w") as log:
                 try:
-                    status = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=log,
-                                            stderr=subprocess.STDOUT, cwd=done).returncode
+                    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
+                                               stderr=subprocess.STDOUT, cwd=done)
+                    while (status := poll(process)) is None:
+                        progress(task["name"], done / "log")
                 except OSError as error:
                     log.write(f"{error}\n")
                     status = 127
+                finally:
+                    progress(None, None)
             print(f"spawnkit-next-boot: {task['id']}: exit {status}", flush=True)
             failures += status != 0
-            splash("hide-message", notice)
         agent = "pending" if task.get("spec") or status else "none"
         result = {"started": started, "finished": now(), "status": status, "agent": agent}
         update(done, result)
@@ -130,11 +133,32 @@ def run(state):
     return failures
 
 
-def splash(action, text):
-    """Show or hide a line on the boot splash, so a long task does not look like a hung boot."""
-    if shutil.which("plymouth"):
-        subprocess.run(["plymouth", action, f"--text={text}"], stdin=subprocess.DEVNULL,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def poll(process):
+    try:
+        return process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def last_line(log):
+    """The task's latest output: what a module build is doing, its dots still growing."""
+    with open(log, "rb") as stream:
+        stream.seek(max(0, stream.seek(0, os.SEEK_END) - 4096))
+        tail = stream.read().decode(errors="replace").replace("\r", "\n")
+    return next((part.strip() for part in reversed(tail.split("\n")) if part.strip()), "")
+
+
+def progress(name, log):
+    """The line spawnkit-boot-status shows on the boot splash while a task runs (None clears it)."""
+    try:
+        if name is None:
+            STATUS.unlink(missing_ok=True)
+            return
+        STATUS.parent.mkdir(parents=True, exist_ok=True)
+        latest = last_line(log)
+        STATUS.write_text(f"Do not power off: {name}" + (f": {latest[-60:]}" if latest else ""))
+    except OSError:
+        pass
 
 
 def update(task_dir, fields):

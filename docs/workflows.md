@@ -502,7 +502,15 @@ twice; its exit status, spec and agent outcome stay in `history`, and its output
 `/var/lib/spawnkit/next-boot/history/<id>/log` and `journalctl -u spawnkit-next-boot`.
 A task killed mid-run (the machine powered off during a slow module build) keeps the
 status `interrupted` and waits for the agent like a failed one. While a command runs,
-the boot splash shows "Spawnkit is finishing ... Do not power off".
+the boot splash shows "Do not power off: <task>: <latest log line> <seconds>".
+
+The splash line comes from `spawnkit-boot-status` (base role), which watches systemd's
+job queue at boot and at shutdown and names any job that has run for more than three
+seconds: a file system check, a disk that has not appeared, `gpu-manager`, the
+Windows VM shutting down, a slow user service. A unit supplies a better line by writing
+it to `/run/spawnkit/boot-status/<unit>`. `spawnkit-boot-status jobs` lists the running
+jobs. Esc on the splash still switches to the full text console. Checks inside the
+initramfs (the root file system's fsck) run before the watcher starts.
 
 ## 15 Refresh Claude Code sign-in on the laptop
 

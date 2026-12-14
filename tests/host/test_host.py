@@ -22,7 +22,10 @@ def module(name, path):
     return result
 
 host = module('host_state', 'ansible/roles/base/files/host-state.py')
+# The runner's splash progress goes to a scratch directory, never the machine's /run.
+os.environ['SPAWNKIT_BOOT_STATUS_DIR'] = tempfile.mkdtemp(prefix='boot-status-')
 next_boot = module('next_boot', 'ansible/roles/base/files/next-boot.py')
+boot_status = module('boot_status', 'ansible/roles/base/files/boot-status.py')
 guard = module('gpu_guard', 'ansible/roles/gpu_handoff/files/gpu-guard.py')
 cli = module('host_config', 'scripts/host-config.py')
 
@@ -342,13 +345,42 @@ class NextBoot(unittest.TestCase):
             state = Path(tmp)
             next_boot.add(state, 'restore', [sys.executable, '-c', ''])
             killed = SystemExit('SIGTERM')
-            with patch.object(next_boot, "splash"), \
-                    patch.object(next_boot.subprocess, "run", side_effect=killed):
+            with patch.object(next_boot.subprocess, "Popen", side_effect=killed):
                 with self.assertRaises(SystemExit):
                     next_boot.run(state)
             self.assertEqual(next_boot.queued(state), [])
             self.assertEqual([(t['name'], t['status']) for t in next_boot.agent_queue(state)],
                              [('restore', 'interrupted')])
+            self.assertFalse(next_boot.STATUS.exists())
+
+    def test_a_running_task_reports_its_latest_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'log'
+            log.write_text('Building initial module nvidia\nBuilding module(s)......\n\n')
+            next_boot.progress('restore-nvidia', log)
+            self.assertEqual(next_boot.STATUS.read_text(),
+                             'Do not power off: restore-nvidia: Building module(s)......')
+            next_boot.progress(None, None)
+            self.assertFalse(next_boot.STATUS.exists())
+
+
+class BootStatus(unittest.TestCase):
+    def test_the_splash_names_the_longest_slow_job(self):
+        running = [('7', 'systemd-fsck@x.service', 'start'), ('9', 'gpu-manager.service', 'start'),
+                   ('12', 'libvirt-guests.service', 'stop')]
+        seen = {'7': 100.0, '9': 90.0, '12': 101.5}
+        names = {'gpu-manager.service': 'Detect the available GPUs', 'systemd-fsck@x.service': 'File System Check'}
+        line = boot_status.line(running, seen, 103.0, names.get, lambda unit: '')
+        self.assertEqual(line, 'Starting Detect the available GPUs... 13s (+1 more)')
+        self.assertEqual(boot_status.line(running, seen, 92.0, names.get, lambda unit: ''), '')
+
+    def test_a_unit_can_supply_its_own_line(self):
+        running = [('3', 'spawnkit-next-boot.service', 'start')]
+        detail = {'spawnkit-next-boot.service': 'Do not power off: restore: Building module(s)...'}.get
+        self.assertEqual(boot_status.line(running, {'3': 0.0}, 75.0, str, lambda u: detail(u, '')),
+                         'Do not power off: restore: Building module(s)... 75s')
+        long = boot_status.line(running, {'3': 0.0}, 75.0, str, lambda unit: 'x' * 200)
+        self.assertEqual(len(long), boot_status.WIDTH)
 
 
 class Selection(unittest.TestCase):
