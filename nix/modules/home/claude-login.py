@@ -535,7 +535,7 @@ if (targets.length === 1) targets[0].closeWindow();
 
 
 def take_authorization_code(cli, opener, existing, marker, email, google):
-    expected_account = re.compile(rf"Logged in as {re.escape(email)}(?=\s|$)")
+    expected_account = re.compile(rf"Signed in as {re.escape(email)}(?=\s|$)")
     started = time.monotonic()
     deadline = started + 90
     attempts = 0
@@ -598,7 +598,7 @@ def take_authorization_code(cli, opener, existing, marker, email, google):
                 with browser_step("read the account and authorization controls"):
                     nodes = list(walk(doc))
                     names = " ".join(" ".join(node.get_name().split()) for node in nodes)
-                if "Logged in as" in names and not expected_account.search(names):
+                if "Signed in as" in names and not expected_account.search(names):
                     raise LoginError("The browser shows a different Claude account.")
                 if "Claude Code would like to connect" in names and expected_account.search(names):
                     if attempts < 4 and time.monotonic() - last_attempt >= 5:

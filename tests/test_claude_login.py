@@ -34,7 +34,7 @@ class ClaudeLoginRetryTests(unittest.TestCase):
         stale.get_name.side_effect = AccessibilityError()
         form = Mock()
         form.get_name.return_value = (
-            f"Claude Code would like to connect Logged in as {self.email}"
+            f"Claude Code would like to connect Signed in as {self.email}"
         )
         code_page = Mock()
         query = urlencode({
@@ -67,6 +67,30 @@ class ClaudeLoginRetryTests(unittest.TestCase):
         exchange.assert_called_once_with(cli, "test-code")
         self.assertIn("accessibility object disappeared", str(output.call_args_list))
         self.assertNotIn("sensitive-test-value", str(output.call_args_list))
+
+    def test_refuses_a_page_signed_in_to_another_account(self):
+        form = Mock()
+        form.get_name.return_value = "Claude Code would like to connect Signed in as other@example.com"
+        query = urlencode({
+            "client_id": self.login["CLIENT"],
+            "scope": " ".join(self.login["SCOPES"]),
+            "code": "true",
+            "redirect_uri": "https://platform.claude.com/oauth/code/callback",
+            "state": "test-request-state",
+        })
+        button = Mock()
+        self.login.update(
+            owned_window=Mock(return_value=((42, "key"), "window", [])),
+            documents=Mock(return_value=[(form, urlsplit("https://claude.ai/oauth/authorize?" + query))]),
+            walk=lambda node: [node],
+            authorize=button,
+        )
+        cli = Mock()
+        opener = Mock()
+        cli.poll.return_value = opener.poll.return_value = None
+        with patch("builtins.print"), self.assertRaisesRegex(self.login["LoginError"], "different Claude account"):
+            self.login["take_authorization_code"](cli, opener, set(), "marker", self.email, Mock())
+        button.assert_not_called()
 
     def test_retries_transient_whole_attempt_with_backoff(self):
         failed = self.login["RetryableLoginError"]("temporary")
