@@ -52,6 +52,8 @@
   personal.clients.taildrop = true;
   # The inbox of cases; its service, daily bank scan and window (nix/modules/home/radar.nix).
   personal.radar.enable = true;
+  # The backlog that spare Claude usage goes to, when asked (nix/modules/home/spare-capacity.nix).
+  personal.spareCapacity.enable = true;
   personal.arnonaBot.enable = true;
 
   # Weekly money report (bank-records-automation spending/refresh.py): log into the banks that

@@ -23,6 +23,7 @@
     ./clipboard-sync.nix
     ./passwords.nix
     ./radar.nix
+    ./spare-capacity.nix
     ./arnona-bot.nix
     ./facebook.nix
     ./keyboard-remote.nix
