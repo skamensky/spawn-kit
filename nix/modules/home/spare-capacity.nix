@@ -3,12 +3,17 @@ let
   home = config.home.homeDirectory;
   # The runner, its task list and the instructions are one skill; this only keeps it running.
   runner = "${home}/repos/skamensky/personal-agent-customizations/skills/spare-capacity/scripts/spare.py";
+  # mise for uv, the profile for claude and gcloud, as for radar.
+  environment = [
+    "PATH=${home}/.local/share/mise/shims:${config.home.profileDirectory}/bin:${home}/.local/bin:/usr/local/bin:/usr/bin:/bin"
+    "PYTHONDONTWRITEBYTECODE=1"
+  ];
 in
 {
   options.personal.spareCapacity.enable = lib.mkOption {
     type = lib.types.bool;
     default = false;
-    description = "Work through the spare-capacity backlog with unused Claude subscription while a plan is armed.";
+    description = "Work through the spare-capacity backlog with unused Claude subscription, every night and while a plan is armed.";
   };
   config = lib.mkIf config.personal.spareCapacity.enable {
     # `spare.py start` writes a plan and restarts this. It exits at once when there is no plan, so at
@@ -20,11 +25,7 @@ in
         StartLimitIntervalSec = 0;
       };
       Service = {
-        # mise for uv, the profile for claude and gcloud, as for radar.
-        Environment = [
-          "PATH=${home}/.local/share/mise/shims:${config.home.profileDirectory}/bin:${home}/.local/bin:/usr/local/bin:/usr/bin:/bin"
-          "PYTHONDONTWRITEBYTECODE=1"
-        ];
+        Environment = environment;
         # Ubuntu's Python: the runner needs only the standard library.
         ExecStart = "/usr/bin/python3 ${runner} run";
         Restart = "on-failure";
@@ -34,6 +35,34 @@ in
         Nice = 10;
       };
       Install.WantedBy = [ "default.target" ];
+    };
+    # Every night from 23:00 to 07:00. The first call arms the plan; the later ones have a Claude agent
+    # check that the five-hour windows really are being used.
+    systemd.user.services.spare-capacity-night = {
+      Unit = {
+        Description = "Spare Claude capacity: arm the night, then have an agent check it";
+        ConditionPathExists = runner;
+      };
+      Service = {
+        Type = "oneshot";
+        Environment = environment;
+        ExecStart = "/usr/bin/python3 ${runner} night";
+        TimeoutStartSec = "20min";
+      };
+    };
+    systemd.user.timers.spare-capacity-night = {
+      Unit.Description = "Use up the five-hour Claude windows overnight";
+      Timer = {
+        OnCalendar = [
+          "*-*-* 23:00:00 Asia/Jerusalem"
+          "*-*-* 23:30:00 Asia/Jerusalem"
+          "*-*-* 01,03,05:30:00 Asia/Jerusalem"
+        ];
+        AccuracySec = "1s";
+        # A laptop that wakes during the night starts then; by day the command does nothing.
+        Persistent = true;
+      };
+      Install.WantedBy = [ "timers.target" ];
     };
   };
 }
