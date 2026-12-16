@@ -7,10 +7,11 @@
 let
   home = config.home.homeDirectory;
   # radar is its own project (github.com/skamensky/radar) with its own uv lockfile; this only runs
-  # it from the declared checkout. uv syncs the environment when the lockfile changed.
+  # it from the declared checkout. The command is a thin client of the running service, so it starts
+  # from the environment as it is: going through `uv run` would cost more than the command itself.
   checkout = "${home}/repos/skamensky/radar";
   radar = pkgs.writeShellScriptBin "radar" ''
-    exec ${home}/.local/share/mise/shims/uv run -q --project ${checkout} radar "$@"
+    exec ${checkout}/.venv/bin/radar "$@"
   '';
   # mise for uv and Python, the profile for claude, tmux, gcloud and google-automation, Ubuntu for
   # tailscale, gdbus and Chrome.
@@ -38,7 +39,8 @@ in
     # changed case, carries out presses from the window and the phone, mirrors cases to the personal
     # Supabase project and shows reminders. It starts agents (Claude Code in tmux, each in its own
     # systemd scope, so a restart here leaves them running) and needs the desktop session for
-    # notifications and the clipboard.
+    # notifications and the clipboard. It also carries out every `radar` command, over the Unix socket
+    # radar.sock in its data folder (radar's docs/protocol.md), so signing in and loading happen once.
     systemd.user.services.radar = {
       Unit = {
         Description = "radar: watch the channels and keep the list of what needs Shmuel";
@@ -48,10 +50,15 @@ in
       };
       Service = {
         Environment = [ path ];
+        # Either would make uv replace the whole environment, under the other services that run from it.
+        UnsetEnvironment = "UV_PYTHON VIRTUAL_ENV";
+        # The one place that brings radar's environment up to its lockfile; nothing to do on most starts.
+        ExecStartPre = "${home}/.local/share/mise/shims/uv sync -q --inexact --project ${checkout}";
         ExecStart = "${radar}/bin/radar serve";
         Restart = "always";
-        RestartSec = 30;
-        # A stop reaches only the main process (uv hands it to radar), so the model calls of commands
+        # No command works while this is down, so it comes back soon.
+        RestartSec = 5;
+        # A stop reaches only the main process, so the model calls of commands
         # already running are not cut off: radar takes no new command and lets those finish (at most
         # its stop_grace_s, longer than a model call may take), then exits. What is left is killed after.
         KillMode = "mixed";
@@ -66,6 +73,8 @@ in
       Unit = {
         Description = "radar: change the web app from Shmuel's feedback notes";
         ConditionPathExists = "${checkout}/web/package.json";
+        # radar.service brings the shared environment up to date as it starts.
+        After = [ "radar.service" ];
       };
       Service = {
         Environment = [ path ];
