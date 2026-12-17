@@ -15,7 +15,14 @@ let
     pname = "blender-bin-unpacked";
     inherit version;
     src = pkgs.fetchurl {
-      url = "https://download.blender.org/release/Blender${lib.versions.majorMinor version}/blender-${version}-linux-x64.tar.xz";
+      # Cloudflare in front of download.blender.org sometimes answers CI runners with 403, so
+      # blender.org's mirrors follow; the hash holds for all of them.
+      urls = map (base: "${base}/Blender${lib.versions.majorMinor version}/blender-${version}-linux-x64.tar.xz") [
+        "https://download.blender.org/release"
+        "https://ftp.nluug.nl/pub/graphics/blender/release"
+        "https://mirrors.ocf.berkeley.edu/blender/release"
+        "https://mirror.clarkson.edu/blender/release"
+      ];
       sha256 = "dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05";
     };
     dontBuild = true;
