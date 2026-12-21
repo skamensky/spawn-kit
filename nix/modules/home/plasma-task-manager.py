@@ -144,7 +144,7 @@ def log(*parts):
 def lock_memory():
     """Keep every page this process has, and every one it gets later, in RAM."""
     libc = ctypes.CDLL(None, use_errno=True)
-    if libc.mlockall(1 | 2) != 0:  # MCL_CURRENT | MCL_FUTURE
+    if libc.mlockall(1 | 2 | 4) != 0:  # MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT: only pages in use
         err = ctypes.get_errno()
         log(f"mlockall failed: {os.strerror(err)}; the rescue window can be swapped out. "
             "Is the memory_guard host role's LimitMEMLOCK applied (it needs a new login)?")

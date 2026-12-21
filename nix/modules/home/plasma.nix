@@ -1109,7 +1109,9 @@ in
         CPUWeight = 1000;
         IOWeight = 1000;
         LimitMEMLOCK = "1G";
-        Environment = [ "MALLOC_ARENA_MAX=1" ];
+        # Widgets draw in software anyway; without the EGL client integration no GPU driver is
+        # loaded, which halves what mlockall keeps in RAM (about 145 MB).
+        Environment = [ "MALLOC_ARENA_MAX=1" "QT_WAYLAND_CLIENT_BUFFER_INTEGRATION=none" ];
       };
       Install.WantedBy = [ "graphical-session.target" ];
     };
