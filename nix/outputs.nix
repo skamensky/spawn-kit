@@ -171,6 +171,17 @@ in
           exec python3 ${../scripts}/host-config.py "$@"
         '';
       };
+      # go2rtc for home-control's Xiaomi battery camera: its speaker channel accepts a browser
+      # microphone (resampled to the camera's 16 kHz A-law). Cut from nixpkgs-unstable's 1.11.0.
+      go2rtc =
+        let
+          upstream = inputs.nixpkgs-unstable.legacyPackages.${system}.go2rtc;
+        in
+        assert lib.assertMsg (upstream.version == "1.11.0")
+          "go2rtc moved to ${upstream.version}: rebase nix/packages/go2rtc-xiaomi-speaker.patch";
+        upstream.overrideAttrs (old: {
+          patches = (old.patches or [ ]) ++ [ ./packages/go2rtc-xiaomi-speaker.patch ];
+        });
       default = self.packages.${system}.home-config;
     }
   );

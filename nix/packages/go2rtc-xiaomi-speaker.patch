@@ -1,0 +1,64 @@
+diff --git a/pkg/xiaomi/miss/backchannel.go b/pkg/xiaomi/miss/backchannel.go
+index c6eab8d..d30cbec 100644
+--- a/pkg/xiaomi/miss/backchannel.go
++++ b/pkg/xiaomi/miss/backchannel.go
+@@ -1,6 +1,7 @@
+ package miss
+ 
+ import (
++	"errors"
+ 	"time"
+ 
+ 	"github.com/AlexxIT/go2rtc/pkg/core"
+@@ -16,16 +17,23 @@ func (p *Producer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
+ 	// TODO: check this!!!
+ 	time.Sleep(time.Second)
+ 
++	// A browser microphone (G.711 or G.722 at 8 kHz) does not match the speaker's own
++	// codec (A-law at 16 kHz on mxiang cameras): convert it to that codec first.
++	src := track.Codec
++	if dst := media.Codecs[0]; media.AllowTranscode && !dst.Match(src) {
++		src = dst
++	}
++
+ 	sender := core.NewSender(media, track.Codec)
+ 
+-	switch track.Codec.Name {
++	switch src.Name {
+ 	case core.CodecPCMA:
+ 		var buf []byte
+ 
+ 		var convert func([]byte) []byte
+ 		if p.client.SpeakerCodec() == codecPCM {
+ 			dst := &core.Codec{Name: core.CodecPCML, ClockRate: 8000}
+-			convert = transcode.Bytes(dst, track.Codec)
++			convert = transcode.Bytes(dst, src)
+ 		}
+ 
+ 		if convert != nil {
+@@ -71,6 +79,12 @@ func (p *Producer) AddTrack(media *core.Media, _ *core.Codec, track *core.Receiv
+ 		}
+ 	}
+ 
++	if src != track.Codec {
++		if sender.Handler = transcode.Handler(src, track.Codec, sender.Handler); sender.Handler == nil {
++			return errors.New("xiaomi: can't convert " + track.Codec.String() + " to " + src.String())
++		}
++	}
++
+ 	sender.HandleRTP(track)
+ 	p.Senders = append(p.Senders, sender)
+ 	return nil
+diff --git a/pkg/xiaomi/miss/producer.go b/pkg/xiaomi/miss/producer.go
+index a98808d..a3609e1 100644
+--- a/pkg/xiaomi/miss/producer.go
++++ b/pkg/xiaomi/miss/producer.go
+@@ -119,6 +119,8 @@ func probe(client *Client, audio bool) ([]*core.Media, error) {
+ 			Kind:      core.KindAudio,
+ 			Direction: core.DirectionSendonly,
+ 			Codecs:    []*core.Codec{acodec.Clone()},
++			// The backchannel converts other G.711, G.722 and PCM input to A-law.
++			AllowTranscode: acodec.Name == core.CodecPCMA,
+ 		})
+ 	}
+ 
