@@ -55,5 +55,14 @@
       "nix-command"
       "flakes"
     ];
+    # Every switch adds a home-manager generation that pins its whole closure;
+    # unpruned, ~380 of them held ~90 GiB of the store. Each morning drop
+    # generations older than a week and collect the garbage they leave.
+    nix.gc = {
+      automatic = true;
+      dates = "*-*-* 07:30:00";
+      persistent = true;
+      options = "--delete-older-than 7d";
+    };
   };
 }
