@@ -97,6 +97,14 @@ for (const w of workspace.windowList()) {
 }
 """
 
+# Wayland lets a window take focus only with an activation token, which a key read from evdev has
+# not got; KWin's scripting activates the rescue window instead.
+ACTIVATE = """
+for (const w of workspace.windowList()) {
+    if (w.resourceClass === "spawnkit-task-manager") { w.minimized = false; workspace.activeWindow = w; }
+}
+"""
+
 STATS_WIDGETS = """
 var ids = [];
 panels().forEach(function (p) { p.widgets("tech.shmuel.stats").forEach(function (w) { ids.push(w.id) }) });
@@ -111,16 +119,26 @@ def busctl(*args):
     return json.loads(out)["data"] if out.strip() else []
 
 
-def minimize_all():
+def kwin_script(name, source):
     # KWin may run the script after start returns, so it stays loaded (and its file in place)
-    # until the next show unloads it.
-    script = STATE / "spawnkit-minimize-all.js"
-    script.write_text(MINIMIZE_ALL)
-    name = "spawnkit-minimize-all"
+    # until the next run unloads it.
+    script = STATE / f"{name}.js"
+    script.write_text(source)
     busctl("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", name)
     busctl("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", str(script), name)
     # KWin 6.6 ignores Script.run on a script loaded over D-Bus; start runs every loaded one.
     busctl("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "start")
+
+
+def minimize_all():
+    kwin_script("spawnkit-minimize-all", MINIMIZE_ALL)
+
+
+def activate():
+    try:
+        kwin_script("spawnkit-task-manager-activate", ACTIVATE)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as err:
+        log(f"KWin did not activate the rescue window: {err}")
 
 
 def open_process_window():
@@ -345,6 +363,8 @@ def serve():
             shown = time.monotonic()
             window.present()
             log(json.dumps({"shown": "rescue", "seconds": round(time.monotonic() - shown, 3)}))
+            # After the compositor has mapped the window.
+            QTimer.singleShot(50, lambda: threading.Thread(target=activate, daemon=True).start())
         else:
             threading.Thread(target=normal, daemon=True).start()
 
