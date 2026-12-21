@@ -80,6 +80,8 @@ service is needed. Detailed lifecycle and failure behavior: [Windows VM](windows
 | `/etc/default/grub.d/90-spawnkit-iommu.cfg` | IOMMU boot prerequisite |
 | `/etc/ssh/sshd_config.d/00-spawnkit.conf` | Key-only SSH port, explicit listeners and post-quantum-only key exchange |
 | `/etc/sysctl.d/60-spawnkit-ssh.conf`, `/etc/systemd/system/ssh.service.d/50-spawnkit.conf` | Let sshd bind tailnet listeners before tailscaled assigns them at boot |
+| `/etc/default/earlyoom` | earlyoom's thresholds and the session processes it never ends (`memory_guard` role) |
+| `/etc/systemd/system/{user.slice,user-.slice,user@.service}.d/50-spawnkit-memory.conf` | Memory reserve up to the user manager, so the Plasma session stays in RAM; the user manager's memlock limit |
 | `/etc/tmpfiles.d/spawnkit-looking-glass.conf` | Shared-memory permissions |
 | `/dev/shm/spawnkit-windows` | Volatile Looking Glass frame memory |
 | `/run/spawnkit/gpu-owner.json` | Exclusive reservation; survives an unverified GPU return until `gpu-guard.py reclaim` verifies it, or reboot |

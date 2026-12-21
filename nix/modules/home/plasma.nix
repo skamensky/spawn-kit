@@ -322,15 +322,18 @@ let
     flakeIgnore = [ "E501" ];
     makeWrapperArgs = [ "--prefix" "PATH" ":" (lib.makeBinPath [ pkgs.pciutils ]) ];
   } (builtins.readFile ./plasma-stats.py);
-  # Ctrl+Shift+Esc: minimizes every window and shows the stats widget's process window, also over
-  # Citrix and the Windows VM, which hold the keyboard and so silence KWin's shortcuts.
-  taskManagerTool = pkgs.writers.writePython3Bin "spawnkit-task-manager" {
-    libraries = [
-      pkgs.python3Packages.evdev
-      pkgs.python3Packages.pyudev
-    ];
-    flakeIgnore = [ "E501" ];
-  } (builtins.readFile ./plasma-task-manager.py);
+  # Ctrl+Shift+Esc (plasma-task-manager.py): a resident daemon, locked in RAM, that shows the panel's
+  # process window, or its own rescue window of the busiest processes when memory has run out. It
+  # runs under Ubuntu's Python, whose PySide6 uses Plasma's own Qt; spawnkit-stats' reader sits
+  # beside it as a module.
+  taskManagerShare = pkgs.runCommand "spawnkit-task-manager-share" { } ''
+    mkdir -p $out
+    cp ${./plasma-task-manager.py} $out/plasma-task-manager.py
+    cp ${./plasma-stats.py} $out/spawnkit_stats.py
+  '';
+  taskManagerTool = pkgs.writeShellScriptBin "spawnkit-task-manager" ''
+    exec /usr/bin/python3 -I ${taskManagerShare}/plasma-task-manager.py "$@"
+  '';
   # The stats widget carries the Spawnkit UI components (Theme, Chip, SectionLabel, Spinner) as a
   # local directory import, since plasmashell has no import path for the Spawnkit module.
   statsWidget = (plasmoid "tech.shmuel.stats" ./plasma-stats { stats = "${statsTool}/bin/spawnkit-stats"; }).overrideAttrs (old: {
@@ -539,12 +542,14 @@ in
         ];
         command = "${pkgs.callPackage ./plasma-qt.nix { } pkgs.copyq}/bin/copyq toggle";
       };
-      # Windows' Ctrl+Shift+Esc. The spawnkit-task-manager service catches it while Citrix or the
-      # VM holds the keyboard and KWin's shortcuts are off.
+      # Windows' Ctrl+Shift+Esc. The spawnkit-task-manager daemon reads the keys from the keyboards
+      # itself, also while Citrix or the VM holds the keyboard and KWin's shortcuts are off; KWin's
+      # binding keeps them from the focused window (Chrome opens its own task manager on them) and
+      # asks the daemon over D-Bus, without starting Python, should the keyboard path be missing.
       hotkeys.commands.spawnkit-task-manager = {
         name = "Task Manager";
         key = "Ctrl+Shift+Esc";
-        command = "${taskManagerTool}/bin/spawnkit-task-manager show";
+        command = "/usr/bin/busctl --user --timeout=5 call tech.shmuel.TaskManager /tech/shmuel/TaskManager tech.shmuel.TaskManager Show s hotkey";
       };
       # Windows' title bar buttons: the window menu on the left, minimize, maximize and
       # close on the right (Layan's Aurorae theme defaults to macOS' left-hand set).
@@ -562,6 +567,17 @@ in
             title = "Processes";
           };
           apply.desktopfile = { value = "spawnkit-task-manager"; apply = "force"; };
+        }
+        # The rescue window opens over whatever is in front, even while that window is frozen.
+        {
+          description = "Task manager rescue window in front";
+          match = {
+            window-class = { value = "spawnkit-task-manager"; type = "exact"; };
+          };
+          apply = {
+            above = { value = true; apply = "force"; };
+            fsplevel = { value = 0; apply = "force"; };
+          };
         }
         # The volume applet's settings button (and other panel shortcuts to a settings page)
         # hand the page to an already open System Settings, which arrives without an activation
@@ -1077,13 +1093,23 @@ in
       };
     systemd.user.services.spawnkit-task-manager = {
       Unit = {
-        Description = "Ctrl+Shift+Esc from the keyboards, for when a window holds the keyboard";
+        Description = "Ctrl+Shift+Esc task manager, ready when memory runs out";
         PartOf = [ "graphical-session.target" ];
         After = [ "graphical-session.target" ];
       };
+      # It must answer while the machine thrashes: reserved memory, first claim on CPU and disk,
+      # and a memlock limit for mlockall (the user manager's hard limit comes from the
+      # memory_guard host role). earlyoom passes over its process name.
       Service = {
-        ExecStart = "${taskManagerTool}/bin/spawnkit-task-manager watch";
-        Restart = "on-failure";
+        ExecStart = "${taskManagerTool}/bin/spawnkit-task-manager serve";
+        Restart = "always";
+        RestartSec = 1;
+        Slice = "session.slice";
+        MemoryMin = "256M";
+        CPUWeight = 1000;
+        IOWeight = 1000;
+        LimitMEMLOCK = "1G";
+        Environment = [ "MALLOC_ARENA_MAX=1" ];
       };
       Install.WantedBy = [ "graphical-session.target" ];
     };
@@ -1154,11 +1180,21 @@ in
       [Scope]
       OOMPolicy=continue
     '';
-    # Names the process window (see window-rules above); it opens from the stats widget.
+    # Plasma's session slice holds KWin, plasmashell and the task manager daemon. The reserve keeps
+    # them in RAM when an app eats all memory (the memory_guard host role reserves the same up the
+    # chain to user.slice, without which this has no effect), and the weights let them run first.
+    xdg.configFile."systemd/user/session.slice.d/50-spawnkit-protect.conf".text = ''
+      [Slice]
+      MemoryMin=512M
+      MemoryLow=3G
+      CPUWeight=500
+      IOWeight=500
+    '';
+    # Names the process window and the rescue window (see window-rules above).
     xdg.desktopEntries.spawnkit-task-manager = {
       name = "Task Manager";
       comment = "Processes, from the panel's stats widget";
-      exec = "spawnkit-stats processes";
+      exec = "spawnkit-task-manager show";
       icon = "utilities-system-monitor";
       noDisplay = true;
     };

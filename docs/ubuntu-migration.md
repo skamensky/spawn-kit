@@ -727,6 +727,20 @@ GNOME stays installed, so the session is chosen at login and the trial is revers
   so a popup or a history entry copies its title and text as plain text. The fork
   keeps `X-Plasma-Provides: org.kde.plasma.notifications`; after a Plasma upgrade,
   update `plasma_workspace_version` and its sha256 and refresh the patch.
+  Ctrl+Shift+Esc opens a task manager that answers when memory has run out. The
+  `spawnkit-task-manager` user service (plasma.nix) loads everything at login, locks
+  itself in RAM and runs in Plasma's session slice with a memory reserve and first
+  claim on CPU and disk; it reads the keys from the keyboards and also takes KWin's
+  binding over D-Bus. When memory is fine it opens the stats widget's process window;
+  when memory is short (pressure stalls, little RAM left) it shows its own window of
+  the busiest processes, where Delete ends one and Shift+Delete kills it
+  (`spawnkit-task-manager show --rescue`, `status`, `pressure`; the list is
+  `spawnkit-stats top`). The `memory_guard` host role installs earlyoom, which ends
+  the biggest process once both RAM and swap are under 10% free, never the session or
+  remote access, reserves memory up the cgroup chain to the user manager (Plasma's
+  session slice holds its own reserve) and raises the user manager's memlock limit,
+  also on the running one. Ubuntu's systemd-oomd watches no cgroup and would end a
+  whole app scope.
   KDE's message dialogs (KMessageBox and KMessageDialog, such as plasmashell's
   "Could not find the program") copy their text with Ctrl+C or Ctrl+X: the selection,
   or else the title, message, list and details. The `kmessagebox_copy` host role

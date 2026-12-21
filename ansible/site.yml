@@ -57,6 +57,8 @@
       when: cfg.nix_chrome
     - role: nix_bwrap
       when: cfg.nix_bwrap
+    - role: memory_guard
+      when: cfg.plasma
     - role: plasma_taskmanager
       when: cfg.plasma
     - role: plasma_notifications

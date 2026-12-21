@@ -11,6 +11,9 @@ spawnkit-stats signal PID:START...  end processes with SIGTERM (--term) or SIGKI
 spawnkit-stats details PID:START...  what each process is: executable, parent, unit, start time and
                               memory, as JSON or (--text) as text to paste elsewhere, which --view
                               and --row open with where it was copied from
+spawnkit-stats top            the processes using the most memory (RAM plus swap) or CPU, with memory
+                              pressure; it reads nothing that waits on a swapping process, so it
+                              answers while memory runs out (the Ctrl+Shift+Esc rescue window's list)
 spawnkit-stats load           overall CPU use alone, a cheap reading for the panel's gauge
 
 CPU (overall and per hardware thread), integrated-GPU load and network throughput are measured over
@@ -635,6 +638,93 @@ def load(interval):
     return {"usage_percent": busy(before["cpu"], cpu_times()["cpu"])}
 
 
+def pressure():
+    """Linux's pressure stall information: the share of the last 10 seconds in which some task (some)
+    or every task (full) waited on memory, the processor or disk."""
+    result = {}
+    for resource in ("memory", "cpu", "io"):
+        try:
+            lines = Path(f"/proc/pressure/{resource}").read_text().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            kind, *fields = line.split()
+            result[f"{resource}_{kind}_percent"] = float(dict(f.split("=") for f in fields)["avg10"])
+    return result
+
+
+def light_sample():
+    """{pid: (start, ticks, ppid, name, uid, ram, swap)} from /proc/PID/stat and status alone.
+
+    Neither file takes the process's memory-map lock or touches its pages, so a process that is
+    swapping hard never stalls the reading; cmdline and smaps_rollup do both, which froze the full
+    listing when memory ran out. ram is resident anonymous plus shared memory, swap what is swapped out.
+    """
+    sample = {}
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                fields = f.read().rpartition(")")[2].split()
+            if fields[1] == "2" or pid == 2:
+                continue  # kernel threads
+            values = {}
+            with open(f"/proc/{pid}/status") as f:
+                for line in f:
+                    key, _, value = line.partition(":")
+                    if key in ("Name", "Uid", "RssAnon", "RssShmem", "VmSwap", "Kthread"):
+                        values[key] = value.strip()
+        except OSError:
+            continue  # exited meanwhile
+        if values.get("Kthread") == "1":
+            continue
+        kb = {key: int(values.get(key, "0 kB").split()[0]) * 1024 for key in ("RssAnon", "RssShmem", "VmSwap")}
+        sample[pid] = (int(fields[19]), int(fields[11]) + int(fields[12]), int(fields[1]), values.get("Name", str(pid)),
+                       int(values.get("Uid", "0").split()[0]), kb["RssAnon"] + kb["RssShmem"], kb["VmSwap"])
+    return sample
+
+
+def top_processes(before, after, elapsed, sort="memory", limit=20):
+    """The limit processes using the most memory (RAM plus swap) or CPU between two light_samples."""
+    cpus = os.cpu_count() or 1
+    own_uid = os.getuid()
+    result = []
+    for pid, (start, ticks, ppid, name, uid, ram, swap) in after.items():
+        earlier = before.get(pid)
+        used = ticks - earlier[1] if earlier and earlier[0] == start else 0
+        result.append({
+            "pid": pid,
+            "start": start,
+            "ppid": ppid,
+            "name": name,
+            "uid": uid,
+            "own": uid == own_uid,
+            "critical": pid == 1 or name in CRITICAL,
+            "cpu_percent": round(100 * used / TICKS / elapsed / cpus, 1) if elapsed > 0 else 0.0,
+            "memory_bytes": ram,
+            "swap_bytes": swap,
+        })
+    if sort == "cpu":
+        result.sort(key=lambda p: (-p["cpu_percent"], -p["memory_bytes"] - p["swap_bytes"]))
+    else:
+        result.sort(key=lambda p: (-p["memory_bytes"] - p["swap_bytes"], -p["cpu_percent"]))
+    result = result[:limit]
+    for proc in result:
+        proc["unit"] = unit_of(proc["pid"])
+    return result
+
+
+def measure_top(interval, sort, limit):
+    before, started = light_sample(), time.monotonic()
+    time.sleep(interval)
+    after = light_sample()
+    procs = top_processes(before, after, time.monotonic() - started, sort, limit)
+    ram, swap = memory()
+    return {"machine": {"memory": ram, "swap": swap, "pressure": pressure()}, "sort": sort, "processes": procs}
+
+
 def snapshot(interval, disk_path, top=0):
     procs0 = proc_sample() if top else None
     window = Interval()
@@ -683,6 +773,10 @@ def main():
     describing.add_argument("--text", action="store_true", help="Text to paste elsewhere, instead of JSON")
     describing.add_argument("--view", choices=VIEWS, help="With --text, open with this view as the source")
     describing.add_argument("--row", help="With --view, the row it was copied from")
+    busiest = commands.add_parser("top", help="The processes using the most memory or CPU, safe to read while memory runs out")
+    busiest.add_argument("--interval", type=float, default=0.5, help="Seconds over which CPU use is measured")
+    busiest.add_argument("--sort", choices=("memory", "cpu"), default="memory", help="memory counts RAM plus swap")
+    busiest.add_argument("--limit", type=int, default=20)
     gauge = commands.add_parser("load", help="Overall CPU use alone")
     gauge.add_argument("--interval", type=float, default=1, help="Seconds over which CPU use is measured")
     args = parser.parse_args()
@@ -701,6 +795,8 @@ def main():
             print("\n\n".join(source + [details_text(item) for item in items]))
         else:
             print(json.dumps({"processes": items}))
+    elif args.command == "top":
+        print(json.dumps(measure_top(args.interval, args.sort, args.limit)))
     elif args.command == "load":
         print(json.dumps(load(args.interval)))
     else:

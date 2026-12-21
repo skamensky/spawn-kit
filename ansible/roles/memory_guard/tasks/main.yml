@@ -1,0 +1,83 @@
+---
+# Keeps the desktop usable when a job eats all memory. On 2026-12-21 a training job filled RAM and
+# the 8 GB swap file; with nothing to stop it the machine thrashed (load 92) for minutes until the
+# kernel's OOM killer acted. systemd-oomd watches no cgroup on Ubuntu's default configuration, and
+# would end a whole app scope (Claude with every session in it) rather than one process.
+#
+# earlyoom ends the process with the highest OOM score once both available RAM and free swap are
+# under 10% (SIGKILL under 5%), passing over the desktop session and remote access. Up the cgroup
+# chain to the user manager, memory is reserved so that Plasma's session slice (KWin, plasmashell,
+# the Ctrl+Shift+Esc task manager; its own reserve is in Home Manager's plasma.nix) stays in RAM
+# while apps are pushed to swap; a reserve only counts when every ancestor has one. The memlock
+# limit lets the task manager daemon lock itself in RAM.
+- name: Install earlyoom and the task manager daemon's Python modules
+  ansible.builtin.apt:
+    name: [earlyoom, python3-jeepney, python3-pyside6.qtwidgets, python3-evdev, python3-pyudev]
+    install_recommends: false
+    state: present
+  when: not ansible_check_mode
+- name: Configure earlyoom's thresholds and the processes it never ends
+  ansible.builtin.copy:
+    dest: /etc/default/earlyoom
+    owner: root
+    group: root
+    mode: '0644'
+    # Names are /proc/PID/comm, cut to 15 characters; spawnkit-taskmg is the task manager daemon.
+    content: |
+      # Managed by Spawnkit (ansible/roles/memory_guard).
+      EARLYOOM_ARGS="-m 10,5 -s 10,5 -r 3600 -n --avoid '^(systemd|systemd-.*|kwin_wayland|kwin_x11|plasmashell|Xwayland|Xorg|ksmserver|startplasma-way|plasma_session|kded6|dbus-daemon|dbus-broker|pipewire|pipewire-pulse|wireplumber|polkitd|gdm.*|sshd|tailscaled|spawnkit-taskmg|earlyoom)$'"
+  notify: Restart earlyoom
+- name: Run earlyoom
+  ansible.builtin.systemd_service:
+    name: earlyoom
+    enabled: true
+    state: started
+  when: not ansible_check_mode
+- name: Create the reserve drop-in directories
+  ansible.builtin.file:
+    path: /etc/systemd/system/{{ item }}.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop: [user.slice, user-.slice, user@.service]
+- name: Reserve memory for the user session up to the user manager
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/{{ item.unit }}.d/50-spawnkit-memory.conf
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Managed by Spawnkit (ansible/roles/memory_guard).
+      [{{ item.section }}]
+      MemoryMin=512M
+      MemoryLow=4G
+      {{ item.extra | default('') }}
+  loop:
+    - { unit: user.slice, section: Slice }
+    - { unit: user-.slice, section: Slice }
+    # mlockall in the task manager daemon: user services may raise their limit up to this hard one.
+    - { unit: user@.service, section: Service, extra: "LimitMEMLOCK=8M:1G" }
+  register: memory_guard_dropins
+- name: Reload systemd for the reserves
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: memory_guard_dropins is changed
+# A running user manager keeps the memlock limit it started with until the next login; raise it in
+# place so the task manager daemon can lock itself in RAM now.
+- name: Raise the memlock limit of running user managers
+  ansible.builtin.shell: |
+    set -eu
+    changed=0
+    for unit in $(systemctl list-units --plain --no-legend --state=running 'user@*.service' | awk '{print $1}'); do
+      pid=$(systemctl show -p MainPID --value "$unit")
+      [ "$pid" -gt 0 ] || continue
+      if [ "$(prlimit --pid "$pid" --memlock --output HARD --noheadings | tr -d ' ')" != 1073741824 ]; then
+        prlimit --pid "$pid" --memlock=8388608:1073741824
+        changed=1
+      fi
+    done
+    echo "changed=$changed"
+  register: memory_guard_prlimit
+  changed_when: "'changed=1' in memory_guard_prlimit.stdout"
+  when: not ansible_check_mode
