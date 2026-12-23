@@ -207,7 +207,7 @@ let
   '';
   onlyoffice =
     inputs.nixpkgs-unstable.legacyPackages.${pkgs.stdenv.hostPlatform.system}.onlyoffice-desktopeditors.override
-      { extraFontPackages = documentFonts; };
+      { extraFontPackages = [ (pkgs.callPackage ./truetype-fonts.nix { fonts = documentFonts; }) ]; };
   # Common web and document fonts, so pages and documents that name Verdana, Arial,
   # Calibri and the like render as designed instead of a fallback.
   documentFonts = with pkgs; [

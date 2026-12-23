@@ -924,9 +924,10 @@ GNOME stays installed, so the session is chosen at login and the trial is revers
   document to PDF the same way; Family Desk reads Office files through it. `dolphinrc [PreviewSettings] Plugins` lists KIO's
   default plugins less `opendocumentthumbnail` and `papers`: KIO prefers compiled
   plugins, and `opendocumentthumbnail` claims the Office formats but only shows a
-  thumbnail already embedded in the file. x2t needs the font list ONLYOFFICE writes
-  on its first run, so until ONLYOFFICE has been opened once these files keep their
-  icons. A newly installed thumbnail plugin needs adding to that list. (2026-11-08:
+  thumbnail already embedded in the file. The font list x2t needs is made on the first
+  conversion. ONLYOFFICE gets every font as TrueType (`truetype-fonts.nix`): its PDF
+  writer swaps PostScript-outline fonts for others and scrambles the text, which hit
+  Hebrew in David. A newly installed thumbnail plugin needs adding to that list. (2026-11-08:
   KIO previewed all 13 sample files (pictures, PDFs, docx incl. Hebrew, pptx, xlsx,
   RTF, ODT) with that list; not yet viewed in Dolphin.) Host builds of Dolphin and the
   task manager run one compile job per 1.5 GB available (at most one per CPU):

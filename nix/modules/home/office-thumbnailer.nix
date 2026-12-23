@@ -2,9 +2,9 @@
 # thumbnailer, which KIO runs like its own plugins, that renders the first page through
 # ONLYOFFICE's converter, x2t. KDE has no thumbnailer that renders these formats.
 #
-# x2t reads the font list ONLYOFFICE writes on its first run (data/fonts/AllFonts.js), whose
-# paths point into its sandbox's /usr/share/fonts, so x2t runs under bwrap with the same fonts
-# there. Until ONLYOFFICE has run once, there is no list and files keep their icons.
+# x2t needs a list of the fonts it may use, with their paths. It writes one itself, under bwrap
+# with ONLYOFFICE's own fonts at /usr/share/fonts (truetype-fonts.nix), and every conversion runs
+# with the same fonts there. The list is cached per font set, so new fonts get a new list.
 #
 # spawnkit-office-pdf converts a whole document to PDF the same way, for scripts and agents
 # (Family Desk renders Office files with it); no LibreOffice is needed.
@@ -40,14 +40,20 @@ let
   ];
   # convert COMMAND INPUT OUTPUT-NAME FORMAT EXTRA-XML writes $work/OUTPUT-NAME.
   convert = ''
-    fonts=''${XDG_DATA_HOME:-$HOME/.local/share}/onlyoffice/desktopeditors/data/fonts/AllFonts.js
+    fonts=''${XDG_CACHE_HOME:-$HOME/.cache}/spawnkit-office-fonts/${builtins.baseNameOf "${onlyoffice.fhsenv}"}
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
     xml() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$1"; }
+    x2t() {
+      bwrap --dev-bind / / --ro-bind ${onlyoffice.fhsenv}/usr/share/fonts /usr/share/fonts -- \
+        ${onlyoffice.derivation}/share/desktopeditors/converter/x2t "$@"
+    }
     convert() {
-      if [ ! -f "$fonts" ]; then
-        echo "$1: no $fonts; open ONLYOFFICE once to create it" >&2
-        exit 1
+      if [ ! -d "$fonts" ]; then
+        mkdir -p "$(dirname "$fonts")" "$work/fonts"
+        x2t -create-allfonts "$work/fonts" >&2
+        # Another conversion may have written the same list meanwhile.
+        mv -T "$work/fonts" "$fonts" 2>/dev/null || [ -d "$fonts" ]
       fi
       mkdir "$work/tmp"
       cat >"$work/params.xml" <<EOF
@@ -56,14 +62,13 @@ let
     <m_sFileFrom>$(xml "$2")</m_sFileFrom>
     <m_sFileTo>$work/$3</m_sFileTo>
     <m_nFormatTo>$4</m_nFormatTo>
-    <m_sAllFontsPath>$(xml "$fonts")</m_sAllFontsPath>
+    <m_sAllFontsPath>$(xml "$fonts/AllFonts.js")</m_sAllFontsPath>
     <m_sTempDir>$work/tmp</m_sTempDir>
     <m_bIsNoBase64>true</m_bIsNoBase64>
     $5
     </TaskQueueDataConvert>
     EOF
-      bwrap --dev-bind / / --ro-bind ${onlyoffice.fhsenv}/usr/share/fonts /usr/share/fonts -- \
-        ${onlyoffice.derivation}/share/desktopeditors/converter/x2t "$work/params.xml" >&2
+      x2t "$work/params.xml" >&2
     }
   '';
   thumbnail = writeShellApplication {
