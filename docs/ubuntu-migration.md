@@ -920,7 +920,8 @@ GNOME stays installed, so the session is chosen at login and the trial is revers
   paths. `office-thumbnailer.nix` adds Word, PowerPoint, Excel, RTF and OpenDocument (including Draw)
   through a freedesktop `.thumbnailer` in the profile that KIO runs:
   `spawnkit-office-thumbnail SIZE INPUT OUTPUT` renders the first page with
-  ONLYOFFICE's x2t converter. `dolphinrc [PreviewSettings] Plugins` lists KIO's
+  ONLYOFFICE's x2t converter. `spawnkit-office-pdf INPUT OUTPUT` converts the whole
+  document to PDF the same way; Family Desk reads Office files through it. `dolphinrc [PreviewSettings] Plugins` lists KIO's
   default plugins less `opendocumentthumbnail` and `papers`: KIO prefers compiled
   plugins, and `opendocumentthumbnail` claims the Office formats but only shows a
   thumbnail already embedded in the file. x2t needs the font list ONLYOFFICE writes
