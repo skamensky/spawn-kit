@@ -55,7 +55,7 @@ WSL and NixOS; no new output or host entry is required.
 | default | Any unrecognized hostname | CLI tools, Git, shell, tmux, mise/uv, core repositories and assistant links |
 | laptop-wsl | TopLap123 running WSL | Laptop tools/repos; Windows clipboard and PowerShell integration |
 | laptop-ubuntu | TopLap123 running native Linux | Laptop tools/repos, GUI applications, CopyQ service and graphics integration |
-| agent-vm | safe-phone-controller | Safe Phone, personal Supabase and Google automation source repos |
+| agent-vm | safe-phone-controller | Safe Phone, personal-supabase and Google automation source repos |
 | server | Explicit selection until a real hostname is registered | Headless profile with Safe Phone repo |
 
 For inspection or a host override:

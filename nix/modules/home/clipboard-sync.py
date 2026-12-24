@@ -1,4 +1,4 @@
-"""The clipboard shared with the phone, through the personal Supabase project.
+"""The clipboard shared with the phone, through the personal cloud.
 
 A copy is a row of app.clipboard_items. serve holds a Realtime socket subscribed
 to inserts there; when the phone adds one it calls take_clipboard, which returns
@@ -10,7 +10,7 @@ which sends it; nothing is lost while offline. CopyQ reports the copy serve
 makes too, and some copies twice, so push skips text serve just received and
 text it queued a moment ago (by hash; CopyQ's monitor never sees custom formats,
 so a marker cannot do this). status prints the daemon's state
-as JSON. No Tailscale: everything goes over HTTPS to Supabase.
+as JSON. No Tailscale: everything goes over HTTPS to cloud.shmuel.tech.
 
 Every copy that passes through, from either device, is also kept for good in
 app.clipboard_history, with the pictures the phone copied. history lists or
@@ -31,6 +31,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -40,9 +41,7 @@ from pathlib import Path
 
 import websockets
 
-URL = "https://hektjzqidoxtmlqocqbo.supabase.co"
-# The project's publishable key, the same one the phone app is built with; not a secret.
-KEY = "sb_publishable_BufW7Fl1SqNo5OvJCe5S9A_WYHXUfWd"
+URL = "https://cloud.shmuel.tech"
 ORIGIN = "laptop"
 MAX_CHARS = 1_048_576
 TOPIC = "realtime:clipboard"
@@ -61,29 +60,31 @@ def log(message):
 
 
 class Session:
-    """The owner's Supabase session: a password sign-in with the central credentials, then refreshes."""
+    """The owner's session: a password sign-in with the central credentials, then refreshes."""
 
     def __init__(self):
         self.access = None
         self.refresh = None
         self.expires = 0.0
+        # A refresh token works once, and several threads ask for the access token.
+        self.renewing = threading.Lock()
 
     def _token(self, grant, body):
         request = urllib.request.Request(
             f"{URL}/auth/v1/token?grant_type={grant}", json.dumps(body).encode(),
-            {"apikey": KEY, "Content-Type": "application/json"},
+            {"Content-Type": "application/json"},
         )
         with urllib.request.urlopen(request, timeout=30) as response:
             answer = json.load(response)
         self.access = answer["access_token"]
         self.refresh = answer["refresh_token"]
-        self.expires = time.time() + answer.get("expires_in", 3600)
+        self.expires = time.time() + answer["expires_in"]
 
     def _sign_in(self):
         with tempfile.TemporaryDirectory(prefix="spawnkit-clipboard-") as folder:
             path = Path(folder) / "owner.json"
             subprocess.run(
-                [sys.executable, str(HELPER), "get", "/supabase/personal_cloud/owner_auth", "--output", str(path)],
+                [sys.executable, str(HELPER), "get", "/hosting/personal_cloud/owner", "--output", str(path)],
                 check=True, capture_output=True,
             )
             owner = json.loads(path.read_text())
@@ -91,16 +92,17 @@ class Session:
 
     def token(self):
         """A valid access token, refreshed a few minutes before it expires."""
-        if self.access and time.time() < self.expires - 300:
-            return self.access
-        if self.refresh:
-            try:
-                self._token("refresh_token", {"refresh_token": self.refresh})
+        with self.renewing:
+            if self.access and time.time() < self.expires - 300:
                 return self.access
-            except (urllib.error.URLError, KeyError, ValueError) as error:
-                log(f"Refreshing the session failed ({error}); signing in again.")
-        self._sign_in()
-        return self.access
+            if self.refresh:
+                try:
+                    self._token("refresh_token", {"refresh_token": self.refresh})
+                    return self.access
+                except (urllib.error.URLError, KeyError, ValueError) as error:
+                    log(f"Refreshing the session failed ({error}); signing in again.")
+            self._sign_in()
+            return self.access
 
 
 def rest(session, path, body=None):
@@ -108,7 +110,6 @@ def rest(session, path, body=None):
     request = urllib.request.Request(
         f"{URL}/rest/v1/{path}", None if body is None else json.dumps(body).encode(),
         {
-            "apikey": KEY,
             "Authorization": f"Bearer {session.token()}",
             "Content-Type": "application/json",
             "Accept-Profile": "app",
@@ -157,7 +158,7 @@ def entry(session, clip_id):
     if row["kind"] == "image":
         request = urllib.request.Request(
             f"{URL}/storage/v1/object/authenticated/keyboard-media/" + urllib.parse.quote(row["image_path"]),
-            headers={"apikey": KEY, "Authorization": f"Bearer {session.token()}"},
+            headers={"Authorization": f"Bearer {session.token()}"},
         )
         with urllib.request.urlopen(request, timeout=60) as response:
             row["bytes"] = response.read()
@@ -304,7 +305,7 @@ class Daemon:
 
     async def connect(self):
         token = await asyncio.to_thread(self.session.token)
-        ws_url = URL.replace("https://", "wss://") + f"/realtime/v1/websocket?apikey={KEY}&vsn=1.0.0"
+        ws_url = URL.replace("https://", "wss://") + "/realtime/v1/websocket?vsn=1.0.0"
         async with websockets.connect(ws_url, ping_interval=None, max_size=None, open_timeout=20) as ws:
             ref = 0
 

@@ -37,7 +37,7 @@ in
     home.packages = [ radar ];
     # Collects from WhatsApp, texts, calls, Gmail and voice notes, has headless Claude read each
     # changed case, carries out presses from the window and the phone, mirrors cases to the personal
-    # Supabase project and shows reminders. It starts agents (Claude Code in tmux, each in its own
+    # cloud and shows reminders. It starts agents (Claude Code in tmux, each in its own
     # systemd scope, so a restart here leaves them running) and needs the desktop session for
     # notifications and the clipboard. It also carries out every `radar` command, over the Unix socket
     # radar.sock in its data folder (radar's docs/protocol.md), so signing in and loading happen once.

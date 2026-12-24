@@ -149,7 +149,6 @@ SITES = {
     "opensky": "opensky-network.org",
     "polymarket": "polymarket.com",
     "grafana": "grafana.com",
-    "supabase": "supabase.com",
     "tailscale": "tailscale.com",
 }
 # Android logins (android://...@com.netflix.mediaclient) name an app; its reversed package is

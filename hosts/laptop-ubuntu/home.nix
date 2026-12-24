@@ -20,7 +20,7 @@
   ];
   # Z: in the Windows VM (windows_share in system.yml).
   personal.desktop.copyqShare = "${config.home.homeDirectory}/Shared/.copyq";
-  # Shared clipboard with Personal Cloud on the phone, through the personal Supabase project.
+  # Shared clipboard with Personal Cloud on the phone, through the personal cloud.
   personal.desktop.clipboardSync = true;
   personal.desktop.passwords = true;
   # The Bluetooth mouse stutters now and then; keep evidence of each one.

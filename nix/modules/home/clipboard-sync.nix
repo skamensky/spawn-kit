@@ -5,8 +5,8 @@
   ...
 }:
 let
-  # The clipboard shared with Personal Cloud on the phone, through the personal Supabase project
-  # (no Tailscale). Reads owner credentials through the personal-secrets helper at start.
+  # The clipboard shared with Personal Cloud on the phone, through the personal cloud
+  # (cloud.shmuel.tech, no Tailscale). Reads owner credentials through the personal-secrets helper at start.
   clipboardSync = pkgs.writers.writePython3Bin "spawnkit-clipboard" {
     libraries = [ pkgs.python3Packages.websockets ];
     flakeIgnore = [ "E501" ];
