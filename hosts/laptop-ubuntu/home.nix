@@ -146,4 +146,30 @@
     };
     Install.WantedBy = [ "timers.target" ];
   };
+
+  # Watches Oracle for room for personal-cloud's free server and takes it (safe-phone infra/oracle);
+  # until then a server paid from the trial credit runs it. It carries on after a reboot, at login.
+  # Once it has the server it leaves "done" and never starts again, because another run would apply
+  # Terraform to the live server. Remove this service then.
+  systemd.user.services.get-oracle-server = {
+    Unit = {
+      Description = "Watch Oracle for a free server for personal-cloud";
+      ConditionPathExists = [
+        "${config.home.homeDirectory}/repos/skamensky/safe-phone/infra/oracle/get-server.py"
+        "!%S/get-oracle-server/done"
+      ];
+    };
+    Service = {
+      # terraform is in ~/.local/bin.
+      Environment = [
+        "PATH=${config.home.homeDirectory}/.local/share/mise/shims:${config.home.profileDirectory}/bin:${config.home.homeDirectory}/.local/bin:/usr/bin:/bin"
+      ];
+      StateDirectory = "get-oracle-server";
+      ExecStart = "/bin/sh -c '${config.home.homeDirectory}/repos/skamensky/safe-phone/infra/oracle/get-server.py && touch %S/get-oracle-server/done'";
+      # Also covers a login before the network is up.
+      Restart = "on-failure";
+      RestartSec = "1min";
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
 }
