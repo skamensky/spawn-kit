@@ -15,7 +15,7 @@
     "path": "skamensky/google-automation",
     "url": "git@github.com:skamensky/google-automation.git",
     "branch": "master",
-    "revision": "179c58bd899b10d1ab1b5c7b3b7e8c3ba008ef4c"
+    "revision": "dbf9fd8a55537c92a07c54a22843af3c5e8cd0d9"
   },
   "personal-supabase": {
     "path": "skamensky/personal-supabase",
