@@ -23,6 +23,7 @@
     ./clipboard-sync.nix
     ./passwords.nix
     ./radar.nix
+    ./google-cache.nix
     ./spare-capacity.nix
     ./arnona-bot.nix
     ./facebook.nix
