@@ -13,7 +13,7 @@ in
   options.personal.spareCapacity.enable = lib.mkOption {
     type = lib.types.bool;
     default = false;
-    description = "Work through the spare-capacity backlog with unused Claude subscription, every night and while a plan is armed.";
+    description = "Work through the spare-capacity backlog with unused Claude subscription, by itself and while a plan is armed.";
   };
   config = lib.mkIf config.personal.spareCapacity.enable {
     # `spare.py start` writes a plan and restarts this. It exits at once when there is no plan, so at
@@ -36,30 +36,31 @@ in
       };
       Install.WantedBy = [ "default.target" ];
     };
-    # Every night from 23:00 to 07:00. The first call arms the plan; the later ones have a Claude agent
-    # check that the five-hour windows really are being used.
-    systemd.user.services.spare-capacity-night = {
+    # At night the first call arms the plan and the later ones have a Claude agent check that the five-hour
+    # windows really are being used. By day a call arms the day plan when the runner's mode is medium.
+    systemd.user.services.spare-capacity-auto = {
       Unit = {
-        Description = "Spare Claude capacity: arm the night, then have an agent check it";
+        Description = "Spare Claude capacity: arm what runs by itself, and have an agent check the night";
         ConditionPathExists = runner;
       };
       Service = {
         Type = "oneshot";
         Environment = environment;
-        ExecStart = "/usr/bin/python3 ${runner} night";
+        ExecStart = "/usr/bin/python3 ${runner} auto";
         TimeoutStartSec = "20min";
       };
     };
-    systemd.user.timers.spare-capacity-night = {
-      Unit.Description = "Use up the five-hour Claude windows overnight";
+    systemd.user.timers.spare-capacity-auto = {
+      Unit.Description = "Use up the five-hour Claude windows";
       Timer = {
         OnCalendar = [
           "*-*-* 23:00:00 Asia/Jerusalem"
           "*-*-* 23:30:00 Asia/Jerusalem"
           "*-*-* 01,03,05:30:00 Asia/Jerusalem"
+          "*-*-* 07..22:00,30:00 Asia/Jerusalem"
         ];
         AccuracySec = "1s";
-        # A laptop that wakes during the night starts then; by day the command does nothing.
+        # A laptop that wakes during the night starts then.
         Persistent = true;
       };
       Install.WantedBy = [ "timers.target" ];
