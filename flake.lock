@@ -57,11 +57,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798202717,
-        "narHash": "sha256-w5C5fQqeneo2YJk6Wf05AEO6Ub2RE8geZJp5ZFxkcJ4=",
+        "lastModified": 1798224605,
+        "narHash": "sha256-2MsCaX4MorM3DKPDA7pK5AHwCdrmg4Ec6BgMuKZ09mc=",
         "owner": "skamensky",
         "repo": "google-automation",
-        "rev": "fd33be77d3c419909063e12468736f7b6aa73537",
+        "rev": "4a7244e01a1387fda836e391927c45c272ff1475",
         "type": "github"
       },
       "original": {
