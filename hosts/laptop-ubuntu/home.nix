@@ -54,7 +54,7 @@
   personal.radar.enable = true;
   # The backlog that spare Claude usage goes to, when asked (nix/modules/home/spare-capacity.nix).
   personal.spareCapacity.enable = true;
-  # Gmail and contacts for SQL (cloud.shmuel.tech), synced from here (nix/modules/home/google-cache.nix).
+  # Gmail, contacts and the Drive file list for SQL (cloud.shmuel.tech), synced from here (nix/modules/home/google-cache.nix).
   personal.googleCache.account = "shmuelkamensky@gmail.com";
   personal.arnonaBot.enable = true;
 

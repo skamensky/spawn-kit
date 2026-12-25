@@ -1,4 +1,4 @@
-"""One scheduled sync of Gmail and contacts into the personal cloud (google-automation cache sync).
+"""One scheduled sync of Gmail, contacts and the Drive file list into the personal cloud (google-automation cache sync).
 
 Being offline is normal for a laptop, so it is not a failure. A failure that lasts is told once a day,
 not every five minutes.
@@ -53,7 +53,7 @@ def main(account):
     FAILING.write_text(json.dumps(state))
     if due:
         since = time.strftime("%d %b %H:%M", time.localtime(state["since"]))
-        subprocess.run(["notify-send", "-a", "google-cache", "-i", "dialog-warning", "Gmail and contacts cache is not syncing",
+        subprocess.run(["notify-send", "-a", "google-cache", "-i", "dialog-warning", "The copy of Gmail, contacts and Drive is not syncing",
                         f"Failing since {since}. See: journalctl --user -u google-cache"], check=False)
     return code
 

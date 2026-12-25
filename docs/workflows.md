@@ -547,10 +547,11 @@ systemctl --user list-timers spawnkit-claude-login.timer
 journalctl --user -u spawnkit-claude-login.service -n 30
 ```
 
-## 16 Gmail and contacts in the personal cloud
+## 16 Gmail, contacts and the Drive file list in the personal cloud
 
-`google-cache.timer` runs on the laptop every five minutes and copies new mail and
-contacts to the Postgres behind cloud.shmuel.tech (`personal.googleCache.account`).
+`google-cache.timer` runs on the laptop every five minutes and copies new mail,
+contacts and what changed in the list of Drive files (no contents, no shared drives) to the Postgres
+behind cloud.shmuel.tech (`personal.googleCache.account`).
 It catches up when the laptop wakes. Being offline is not a failure; one that lasts half
 an hour shows a notification, repeated at most once a day.
 
