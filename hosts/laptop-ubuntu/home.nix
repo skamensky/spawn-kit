@@ -58,6 +58,45 @@
   personal.googleCache.account = "shmuelkamensky@gmail.com";
   personal.arnonaBot.enable = true;
 
+  systemd.user.services.nighttime-mode = {
+    Unit.Description = "Nighttime mode";
+    Service = {
+      Type = "oneshot";
+      StateDirectory = "nighttime-mode";
+      ExecStart = pkgs.writeShellScript "nighttime-mode" ''
+        set -eu
+        export LC_ALL=C
+        pactl=${pkgs.pulseaudio}/bin/pactl
+        state="$STATE_DIRECTORY/audio"
+        hour=$(${pkgs.coreutils}/bin/date +%H)
+        if (( 10#$hour >= 22 || 10#$hour < 9 )); then
+          # Save the original output and mute flag only once, even on a retry.
+          if [[ ! -f "$state" ]]; then
+            sink=$("$pactl" get-default-sink)
+            mute=$("$pactl" get-sink-mute "$sink")
+            printf '%s %s\n' "$sink" "''${mute#Mute: }" > "$state.tmp"
+            ${pkgs.coreutils}/bin/mv "$state.tmp" "$state"
+          fi
+          read -r sink mute < "$state"
+          "$pactl" set-sink-mute "$sink" yes
+        elif [[ -f "$state" ]]; then
+          read -r sink mute < "$state"
+          "$pactl" set-sink-mute "$sink" "$mute"
+          ${pkgs.coreutils}/bin/rm "$state"
+        fi
+      '';
+    };
+  };
+  systemd.user.timers.nighttime-mode = {
+    Unit.Description = "Nighttime mode from 10 p.m. to 9 a.m. local time";
+    Timer = {
+      OnCalendar = "*-*-* 09,22:00:00";
+      Persistent = true;
+      AccuracySec = "1s";
+    };
+    Install.WantedBy = [ "timers.target" ];
+  };
+
   # Weekly money report (bank-records-automation spending/refresh.py): log into the banks that
   # need no person, rebuild the ledger, have headless Claude analysts write the report and the
   # month-by-month themes, publish the full report to the safe-phone VM behind a secret link
