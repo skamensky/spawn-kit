@@ -71,6 +71,7 @@ in
         l = "ls -CF";
         claude_dangerous = "claude --dangerously-skip-permissions";
         codex_dangerous = "codex --dangerously-bypass-approvals-and-sandbox";
+        secondary_codex = ''CODEX_HOME="$HOME/.codex-secondary" codex'';
         corteza_ssh_forward = "ssh -4 -fN -o ExitOnForwardFailure=yes -L 127.0.0.1:65432:localhost:54321 corteza";
         tmain = "$HOME/repos/SkylineCapital/supa-crm/start-tmux-session.sh";
       gemini_who_am_i = "jq -r .id_token ~/.gemini/oauth_creds.json | cut -d. -f2 | base64 -d | jq -r .email";
