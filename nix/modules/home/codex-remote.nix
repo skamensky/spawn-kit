@@ -1,12 +1,11 @@
 { config, ... }:
 let
-  # Codex manages one daemon per home. Pairing codes are only needed when adding a device.
+  daemon = "${config.home.profileDirectory}/bin/codex app-server daemon";
   remoteControl = profile: directory: {
     Unit = {
       Description = "Start Codex remote control for the ${profile} account";
       After = [ "graphical-session.target" ];
-      PartOf = [ "graphical-session.target" ];
-      # Retry a slow network at login, but stop retrying a rejected account.
+      # SSH sessions can still use the daemon after the desktop logs out.
       StartLimitIntervalSec = 600;
       StartLimitBurst = 3;
     };
@@ -17,7 +16,9 @@ let
         "CODEX_HOME=%h/${directory}"
         "PATH=${config.home.profileDirectory}/bin:/usr/bin:/bin"
       ];
-      ExecStart = "${config.home.profileDirectory}/bin/codex remote-control start";
+      # A failed phone enrollment must never tear down the daemon shared with the CLI.
+      ExecStart = "${daemon} start";
+      ExecStartPost = "-${daemon} enable-remote-control";
       Restart = "on-failure";
       RestartSec = 30;
     };
