@@ -6,6 +6,9 @@ let
       Description = "Start Codex remote control for the ${profile} account";
       After = [ "graphical-session.target" ];
       PartOf = [ "graphical-session.target" ];
+      # Retry a slow network at login, but stop retrying a rejected account.
+      StartLimitIntervalSec = 600;
+      StartLimitBurst = 3;
     };
     Service = {
       Type = "oneshot";
