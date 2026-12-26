@@ -1,6 +1,7 @@
 { config, pkgs, ... }: {
   imports = [
     ../../nix/modules/home/laptop.nix
+    ../../nix/modules/home/codex-remote.nix
     (import ../../nix/modules/home/claude-login.nix { email = "shmuelkamensky@gmail.com"; })
   ];
   personal.environment = "linux";
