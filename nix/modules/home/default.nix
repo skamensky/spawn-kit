@@ -26,7 +26,6 @@
     ./google-cache.nix
     ./spare-capacity.nix
     ./arnona-bot.nix
-    ./cloud-restore-test.nix
     ./facebook.nix
     ./keyboard-remote.nix
     ./disk-usage.nix

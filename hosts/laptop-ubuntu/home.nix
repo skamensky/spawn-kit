@@ -58,7 +58,6 @@
   # Gmail, contacts and the Drive file list for SQL (cloud.shmuel.tech), synced from here (nix/modules/home/google-cache.nix).
   personal.googleCache.account = "shmuelkamensky@gmail.com";
   personal.arnonaBot.enable = true;
-  personal.cloudRestoreTest.enable = true;
 
   systemd.user.services.nighttime-mode = {
     Unit.Description = "Nighttime mode";
