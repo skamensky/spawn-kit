@@ -28,7 +28,7 @@ enroll the expired identity or pin an observed IP as its identity.
 
 ## Personal MCP discovery
 
-Personal MCP's `list_tailnet_machines` reads agent-vm's live Tailscale inventory;
+Personal MCP's `list_tailnet_machines` reads the personal cloud server's live Tailscale inventory;
 adding a device to Spawnkit is not required for network discovery. The new
 ThinkPad appeared online on October 22, 2026 and was renamed through its existing
 authenticated SSH connection. Both `name` and `dns_name` now identify
@@ -54,7 +54,7 @@ pointed to a personal fork and was purged with the owner-authorized old dev file
 The host key matched the laptop's pre-existing trusted `thinkpad` SSH entry at
 its former LAN address. A strict connection using that existing trust succeeded;
 the host's public key was then read through that authenticated session and pinned
-in agent-vm's known hosts for the new name, full DNS name and discovered address.
+in the known hosts of agent-vm (the old Google VM; the agent container took them over) for the new name, full DNS name and discovered address.
 Agent-vm's existing owner key authenticated without copying or adding a private
 key. Direct SSH and two separate MCP connections passed, including reconnection
 and verification of the device ID and DNS name.

@@ -68,7 +68,7 @@ in
     };
     # The web app's design agent: one long Claude Code session in the radar checkout that hears each
     # feedback note from radar.shmuel.tech as it is sent, changes web/, deploys a new version to the
-    # personal VM (gcloud over IAP) and answers on the note. It needs no desktop session.
+    # personal cloud (over Tailscale) and answers on the note. It needs no desktop session.
     systemd.user.services.radar-web-agent = {
       Unit = {
         Description = "radar: change the web app from Shmuel's feedback notes";

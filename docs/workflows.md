@@ -135,11 +135,11 @@ automatically substituted.
 
 Clone Spawnkit there. An unknown hostname gets the minimal `default` profile,
 with CLI tools, mise/uv and assistants, without desktop graphics or GPU setup.
-You can explicitly select the existing headless `agent-vm` profile:
+You can explicitly select the existing headless `server` profile:
 
 ```bash
-nix --extra-experimental-features 'nix-command flakes' run .#home-config -- build --host agent-vm
-nix --extra-experimental-features 'nix-command flakes' run .#home-config -- switch --host agent-vm
+nix --extra-experimental-features 'nix-command flakes' run .#home-config -- build --host server
+nix --extra-experimental-features 'nix-command flakes' run .#home-config -- switch --host server
 ```
 
 For a permanent mapping, add the real hostname to the appropriate entry in
