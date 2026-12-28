@@ -666,9 +666,11 @@ GNOME stays installed, so the session is chosen at login and the trial is revers
   old layout list when Home Manager rewrites `kxkbrc`; a relogin or
   `kwriteconfig6 --notify` on that file loads the new one. No XKB toggle option is
   set, since GNOME's `grp:win_space_toggle` would make Meta+Space switch twice. There is no system tray, so applications'
-  tray icons (CopyQ, Claude) do not appear. Tailscale's does, through its own widget
-  (`tech.shmuel.tailscale`): the user service `tailscale-systray` runs Tailscale's tray app
-  and the widget draws its state and opens its menu.
+  tray icons (CopyQ, Claude) do not appear. VPNs have their own widget
+  (`tech.shmuel.vpn`), which draws a mark for each one in use, Tailscale and ExpressVPN, or a
+  dim shield when none is. For Tailscale it shows the state and menu of Tailscale's tray app
+  (user service `tailscale-systray`); ExpressVPN's state, connect, disconnect and locations
+  come from `spawnkit-vpn`, over the `expressvpnctl` that the `expressvpn` host role installs.
   The Bluetooth applet (`tech.shmuel.bluetooth`) lists only paired devices, so a
   device whose pairing changed on its side (a Logitech mouse takes a new address
   whenever a channel button pairs again) would only fail to connect. While its popup

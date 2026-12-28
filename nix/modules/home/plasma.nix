@@ -317,7 +317,11 @@ let
   } (builtins.readFile ./plasma-places.py);
   batteryWidget = plasmoid "tech.shmuel.battery" ./plasma-battery { };
   languageWidget = plasmoid "tech.shmuel.language" ./plasma-language { };
-  tailscaleWidget = plasmoid "tech.shmuel.tailscale" ./plasma-tailscale { };
+  # ExpressVPN's state, connect, disconnect and locations, and Tailscale's state, as JSON.
+  vpnTool = pkgs.writers.writePython3Bin "spawnkit-vpn" {
+    flakeIgnore = [ "E501" ];
+  } (builtins.readFile ./plasma-vpn.py);
+  vpnWidget = plasmoid "tech.shmuel.vpn" ./plasma-vpn { vpn = "${vpnTool}/bin/spawnkit-vpn"; };
   # Processor, graphics, memory, swap, temperature and disk use as JSON, for the stats widget and agents.
   statsTool = pkgs.writers.writePython3Bin "spawnkit-stats" {
     flakeIgnore = [ "E501" ];
@@ -488,8 +492,9 @@ in
                 }
               '';
             }
-            # The icon and menu of `tailscale systray` (clients.nix), shown only while it runs.
-            "tech.shmuel.tailscale"
+            # The VPNs in use: `tailscale systray` (clients.nix) and ExpressVPN (its host role, over
+            # spawnkit-vpn), each with its menu.
+            "tech.shmuel.vpn"
             "tech.shmuel.battery"
             # The current layout: a click switches between two, or opens a menu of more.
             "tech.shmuel.language"
@@ -963,7 +968,8 @@ in
       placesTool
       batteryWidget
       languageWidget
-      tailscaleWidget
+      vpnTool
+      vpnWidget
       statsTool
       statsWidget
       bluetoothTool

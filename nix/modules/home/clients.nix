@@ -20,7 +20,7 @@ in
     '';
     tailscaleTray = lib.mkEnableOption ''
       Tailscale's own tray app at login (tailscale systray); the Plasma panel shows it through
-      tech.shmuel.tailscale
+      tech.shmuel.vpn
     '';
   };
   config.systemd.user.services.tailscale-systray = lib.mkIf config.personal.clients.tailscaleTray {
