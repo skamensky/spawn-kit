@@ -42,3 +42,29 @@
     enabled: true
     state: started
   when: not ansible_check_mode
+- name: Let Tailscale through ExpressVPN
+  when: cfg.tailscale
+  block:
+    - name: Install the firewall exception for Tailscale
+      ansible.builtin.copy:
+        src: spawnkit-tailscale-beside-expressvpn.nft
+        dest: /etc/spawnkit/tailscale-beside-expressvpn.nft
+        owner: root
+        group: root
+        mode: '0644'
+      register: expressvpn_exception
+    - name: Install the service that applies it
+      ansible.builtin.copy:
+        src: spawnkit-tailscale-beside-expressvpn.service
+        dest: /etc/systemd/system/spawnkit-tailscale-beside-expressvpn.service
+        owner: root
+        group: root
+        mode: '0644'
+      register: expressvpn_exception_unit
+    - name: Apply the exception for Tailscale
+      ansible.builtin.systemd_service:
+        name: spawnkit-tailscale-beside-expressvpn.service
+        enabled: true
+        state: "{{ 'restarted' if expressvpn_exception is changed or expressvpn_exception_unit is changed else 'started' }}"
+        daemon_reload: true
+      when: not ansible_check_mode

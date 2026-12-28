@@ -1,0 +1,14 @@
+# Managed by Spawnkit. Lets Tailscale's traffic past ExpressVPN's firewall, which rejects
+# everything that does not leave through its own tunnel. 0x3213 is the mark ExpressVPN puts on its
+# own packets and accepts before any other rule, its DNS block included. Only packets already
+# routed to the tailscale0 interface get it, which Tailscale encrypts. A table of its own is out of
+# reach when ExpressVPN rebuilds its chains, and it runs before their filter chains.
+table inet spawnkit_tailscale {}
+delete table inet spawnkit_tailscale
+table inet spawnkit_tailscale {
+  chain output {
+    type filter hook output priority filter - 10; policy accept;
+    oifname "tailscale0" ip daddr 100.64.0.0/10 counter meta mark set 0x3213
+    oifname "tailscale0" ip6 daddr fd7a:115c:a1e0::/48 counter meta mark set 0x3213
+  }
+}

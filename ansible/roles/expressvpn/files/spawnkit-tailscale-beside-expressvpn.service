@@ -1,0 +1,22 @@
+# Managed by Spawnkit.
+[Unit]
+Description=Keep Tailscale reachable while ExpressVPN is connected
+After=network-pre.target
+
+# ExpressVPN's routing rule (102) comes before Tailscale's (5270) and takes the tailnet's traffic.
+# Rule 45 asks Tailscale's own table (52) about tailnet addresses first; what that table does not
+# hold, such as ExpressVPN's tunnel, which also uses 100.64.0.0/10, goes on as before.
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/usr/sbin/ip -4 rule del priority 45
+ExecStartPre=-/usr/sbin/ip -6 rule del priority 45
+ExecStart=/usr/sbin/ip -4 rule add to 100.64.0.0/10 lookup 52 priority 45
+ExecStart=/usr/sbin/ip -6 rule add to fd7a:115c:a1e0::/48 lookup 52 priority 45
+ExecStart=/usr/sbin/nft -f /etc/spawnkit/tailscale-beside-expressvpn.nft
+ExecStop=-/usr/sbin/ip -4 rule del priority 45
+ExecStop=-/usr/sbin/ip -6 rule del priority 45
+ExecStop=-/usr/sbin/nft delete table inet spawnkit_tailscale
+
+[Install]
+WantedBy=multi-user.target
