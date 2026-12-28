@@ -1,0 +1,12 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0",
+  "KPlugin": {
+    "Id": "tech.shmuel.tailscale",
+    "Name": "Tailscale",
+    "Description": "The tray icon and menu of tailscale systray, without a system tray",
+    "Icon": "network-vpn",
+    "Category": "System Information",
+    "License": "MIT"
+  }
+}

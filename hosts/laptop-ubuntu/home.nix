@@ -51,6 +51,7 @@
   personal.clients.docker = false;
   personal.clients.tailscale = false;
   personal.clients.taildrop = true;
+  personal.clients.tailscaleTray = true;
   # The inbox of cases; its service, daily bank scan and window (nix/modules/home/radar.nix).
   personal.radar.enable = true;
   # The backlog that spare Claude usage goes to, when asked (nix/modules/home/spare-capacity.nix).

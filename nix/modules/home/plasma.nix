@@ -317,6 +317,7 @@ let
   } (builtins.readFile ./plasma-places.py);
   batteryWidget = plasmoid "tech.shmuel.battery" ./plasma-battery { };
   languageWidget = plasmoid "tech.shmuel.language" ./plasma-language { };
+  tailscaleWidget = plasmoid "tech.shmuel.tailscale" ./plasma-tailscale { };
   # Processor, graphics, memory, swap, temperature and disk use as JSON, for the stats widget and agents.
   statsTool = pkgs.writers.writePython3Bin "spawnkit-stats" {
     flakeIgnore = [ "E501" ];
@@ -435,7 +436,8 @@ in
       };
       # One bottom panel, as on Windows. Its right side holds only Wi-Fi, Bluetooth, sound, the battery
       # (while on battery), the clock with Google Calendar, and notifications; without a system tray,
-      # applications' tray icons (CopyQ, Claude) have nowhere to appear.
+      # applications' tray icons (CopyQ, Claude) have nowhere to appear, except Tailscale's, which has
+      # its own widget.
       panels = [
         {
           location = "bottom";
@@ -486,6 +488,8 @@ in
                 }
               '';
             }
+            # The icon and menu of `tailscale systray` (clients.nix), shown only while it runs.
+            "tech.shmuel.tailscale"
             "tech.shmuel.battery"
             # The current layout: a click switches between two, or opens a menu of more.
             "tech.shmuel.language"
@@ -959,6 +963,7 @@ in
       placesTool
       batteryWidget
       languageWidget
+      tailscaleWidget
       statsTool
       statsWidget
       bluetoothTool
