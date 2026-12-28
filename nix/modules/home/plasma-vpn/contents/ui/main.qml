@@ -136,6 +136,19 @@ PlasmoidItem {
         }, () => {});
     }
 
+    // Plasma answers a command it has just run with the old result, at once and from within
+    // connectSource, so each run gets a name of its own from a shell comment.
+    property int runs: 0
+    function execute(source, command) {
+        source.connectSource(tool + " " + command + " #" + ++runs);
+    }
+
+    // Ends the round in progress and asks afresh.
+    function watch() {
+        watcher.connectedSources.slice().forEach(source => watcher.disconnectSource(source));
+        execute(watcher, "wait ''");
+    }
+
     function quoted(text) {
         return "'" + text.replace(/'/g, "'\\''") + "'";
     }
@@ -144,7 +157,7 @@ PlasmoidItem {
         const signedIn = report !== null && report.signed_in;
         express = report;
         if (signedIn && !regionsRunner.connectedSources.length)
-            regionsRunner.connectSource(tool + " regions");
+            execute(regionsRunner, "regions");
         else if (!signedIn)
             regions = [];
     }
@@ -152,7 +165,7 @@ PlasmoidItem {
     // The click shows at once; the tool's answer, or the watcher, then says what really happened.
     function drive(command, state, region) {
         express = Object.assign({}, express, { state: state }, region ? { region: region.id, region_name: region.name } : {});
-        driver.connectSource(tool + " " + command);
+        execute(driver, command);
     }
 
     function connectTo(region) {
@@ -193,7 +206,7 @@ PlasmoidItem {
 
     Component.onCompleted: {
         findItem();
-        watcher.connectSource(tool + " wait ''");
+        watch();
     }
 
     // One command that ends when ExpressVPN's state changes, started again with the new state.
@@ -210,13 +223,13 @@ PlasmoidItem {
             }
             root.adoptExpress(JSON.parse(data.stdout));
             if (root.express)
-                connectSource(root.tool + " wait " + root.quoted(root.express.key));
+                root.execute(watcher, "wait " + root.quoted(root.express.key));
         }
     }
     Timer {
         id: retry
         interval: 5000
-        onTriggered: watcher.connectSource(root.tool + " wait ''")
+        onTriggered: root.watch()
     }
     P5Support.DataSource {
         id: regionsRunner
@@ -236,7 +249,7 @@ PlasmoidItem {
             if (data["exit code"] !== 0) {
                 failure.text = data.stderr.trim().replace(/^spawnkit-vpn: /, "");
                 failure.sendEvent();
-                connectSource(root.tool + " status");
+                root.execute(driver, "status");
             } else if (data.stdout.trim()) {
                 const report = JSON.parse(data.stdout);
                 root.adoptExpress("expressvpn" in report ? report.expressvpn : report);
@@ -415,8 +428,11 @@ PlasmoidItem {
         Connections {
             target: root
             function onExpandedChanged() {
-                if (root.expanded)
-                    popup.reset();
+                if (!root.expanded)
+                    return;
+                popup.reset();
+                if (root.express)
+                    root.watch();
             }
         }
 
@@ -461,7 +477,7 @@ PlasmoidItem {
                 display: popup.signedIn ? PlasmaComponents.ToolButton.IconOnly : PlasmaComponents.ToolButton.TextBesideIcon
                 text: popup.signedIn ? "Open ExpressVPN" : "Sign in…"
                 onClicked: {
-                    driver.connectSource(root.tool + " open");
+                    root.execute(driver, "open");
                     root.expanded = false;
                 }
             }
