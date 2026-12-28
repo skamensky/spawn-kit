@@ -297,12 +297,15 @@ in
       ++ lib.optionals pkgs.stdenv.hostPlatform.isx86_64 [
         # Linux Chrome lists the Vulkan adapters but hands WebGPU none without this.
         # Without dconf its Nix GTK reads default settings, whose title bar has only a close button.
+        # Launchers here name programs without a path (Exec=kate). Chrome started by an application
+        # that strips PATH, as Claude Desktop does, needs the profile put back to open a download.
         ((google-chrome.override {
           commandLineArgs = "--enable-features=Vulkan"
             + lib.optionalString config.personal.desktop.chromeAccessibility " --force-renderer-accessibility=complete";
         }).overrideAttrs (old: {
           installPhase = old.installPhase + ''
-            wrapProgram $out/bin/google-chrome-stable --prefix GIO_EXTRA_MODULES : ${dconf.lib}/lib/gio/modules
+            wrapProgram $out/bin/google-chrome-stable --prefix GIO_EXTRA_MODULES : ${dconf.lib}/lib/gio/modules \
+              --suffix PATH : ${config.home.profileDirectory}/bin
           '';
         }))
         zoom-us
