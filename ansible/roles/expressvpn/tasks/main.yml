@@ -1,0 +1,44 @@
+---
+# The installer would add these itself; the last two are for its graphical client, which it
+# leaves out in the headless mode used below.
+- name: Install the libraries ExpressVPN needs
+  ansible.builtin.apt:
+    name: [libnl-3-200, libnl-route-3-200, libnl-genl-3-200, iptables, psmisc, libatomic1, libbrotli1,
+      iproute2, libxkbcommon-x11-0, libopengl0]
+- name: Read the installed ExpressVPN version
+  ansible.builtin.command: /opt/expressvpn/bin/expressvpnctl --version
+  register: expressvpn_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+# It prints 14.4.0+17595. A newer one is left alone: the client can update itself.
+- name: Install the downloaded ExpressVPN
+  when: (expressvpn_installed.stdout | default('', true) | trim | replace('+', '.') or '0') is version(expressvpn_version, '<')
+  block:
+    - name: Verify the downloaded ExpressVPN installer
+      ansible.builtin.stat:
+        path: "{{ expressvpn_installer }}"
+        checksum_algorithm: sha256
+      register: expressvpn_download
+    - name: Require the pinned ExpressVPN installer
+      ansible.builtin.assert:
+        that: expressvpn_download.stat.exists and expressvpn_download.stat.checksum == expressvpn_sha256
+        fail_msg: >-
+          Download the Linux installer {{ expressvpn_version }} from https://portal.expressvpn.com
+          to {{ expressvpn_installer }}, or update expressvpn_version and expressvpn_sha256.
+    # The installer refuses to run under sudo and wants a real root session, which a transient
+    # unit is. --no-gui still installs the client; it only keeps the installer from starting it,
+    # which would be as root here, and turns on background mode so that expressvpnctl and the
+    # panel can connect without the client running.
+    - name: Install ExpressVPN {{ expressvpn_version }}
+      ansible.builtin.command:
+        argv: [systemd-run, --wait, --pipe, --collect, --quiet, --setenv=HOME=/root, sh, "{{ expressvpn_installer }}",
+          --nox11, --, --systemd, --no-gui, --force-update]
+      changed_when: true
+      when: not ansible_check_mode
+- name: Run ExpressVPN's daemon
+  ansible.builtin.systemd_service:
+    name: expressvpn-service
+    enabled: true
+    state: started
+  when: not ansible_check_mode

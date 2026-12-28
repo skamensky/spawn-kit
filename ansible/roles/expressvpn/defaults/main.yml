@@ -1,0 +1,6 @@
+---
+# ExpressVPN offers the installer only to a signed-in account, so Shmuel downloads it and the
+# role installs that exact file.
+expressvpn_version: 14.4.0.17595
+expressvpn_sha256: ad6657ac1652702d70959967eed786efcaa9d43b3cba7e9197b424f0cf300bb4
+expressvpn_installer: /home/{{ cfg.user }}/Downloads/expressvpn-linux-universal-{{ expressvpn_version }}_release.run

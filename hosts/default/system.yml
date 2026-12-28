@@ -24,6 +24,8 @@ windows_vm: false
 webex: false
 # Citrix Workspace app from a .deb Shmuel downloads (Citrix gates it behind its EULA).
 citrix: false
+# ExpressVPN's daemon, client and expressvpnctl from the installer Shmuel downloads.
+expressvpn: false
 # OpenAI's ChatGPT desktop app with Codex, from its signed APT repository.
 chatgpt: false
 # Anthropic's Claude Desktop from its signed APT repository; apt keeps it (and its Code tab's

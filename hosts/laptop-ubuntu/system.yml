@@ -26,6 +26,7 @@ host_packages: [solaar, cmake, ninja-build, language-pack-he, language-pack-gnom
 webex: true
 # Work's Citrix desktop runs from Ubuntu; Windows keeps the camera for calls.
 citrix: true
+expressvpn: true
 chatgpt: true
 claude_desktop: true
 ladybird: true

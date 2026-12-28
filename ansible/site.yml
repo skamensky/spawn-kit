@@ -47,6 +47,8 @@
       when: cfg.webex
     - role: citrix
       when: cfg.citrix
+    - role: expressvpn
+      when: cfg.expressvpn
     - role: chatgpt
       when: cfg.chatgpt
     - role: claude_desktop
