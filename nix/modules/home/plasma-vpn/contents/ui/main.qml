@@ -1,15 +1,17 @@
-// The VPNs in use: a mark for Tailscale and one for ExpressVPN, side by side when both are on,
-// and a dim shield when neither is. A click opens that VPN's menu, with the other's inside it.
+// One shield for the machine's VPNs: dim when none is on, hollow for Tailscale alone, filled
+// when ExpressVPN carries the traffic. A click opens a popup with a switch for each and a
+// searchable list of ExpressVPN's locations.
 //
 // Tailscale: the panel has no system tray, so this finds `tailscale systray` among the registered
-// tray items and shows its state and its own menu (com.canonical.dbusmenu). Plasma's
+// tray items and shows its state and offers its own menu (com.canonical.dbusmenu). Plasma's
 // StatusNotifierModel would supply the item, but it crashes outside Plasma's system tray applet.
 // ExpressVPN: its tray icon exists only while its window runs, so spawnkit-vpn supplies the state
-// and the menu is built here.
+// and drives it.
 import QtQuick
 import QtQuick.Layouts
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
+import org.kde.plasma.components as PlasmaComponents
 import org.kde.plasma.extras as PlasmaExtras
 import org.kde.plasma.plasma5support as P5Support
 import org.kde.plasma.workspace.dbus as DBus
@@ -22,15 +24,17 @@ PlasmoidItem {
     property string service: ""
     property string path: ""
     property string connection: ""
-    // Tailscale's top level menu entries, kept current so that a click opens it without waiting.
+    // Tailscale's top level menu entries, kept current so that its button opens it without waiting.
     property var entries: []
 
     readonly property string tool: "@vpn@"
     // spawnkit-vpn's report on ExpressVPN, null where it is not installed.
     property var express: null
-    property var countries: []
+    // ExpressVPN's locations by name: [{ id, name, search }].
+    property var regions: []
 
     readonly property bool offline: ["", "Disconnected", "Connecting"].includes(connection)
+    readonly property bool tailscaleOn: service !== "" && !offline
     readonly property bool exitNode: connection === "Using exit node"
     readonly property bool exitNodeOffline: connection === "Exit node offline"
 
@@ -48,8 +52,8 @@ PlasmoidItem {
 
     Plasmoid.status: service || express ? PlasmaCore.Types.ActiveStatus : PlasmaCore.Types.HiddenStatus
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
-    // Without a full representation Plasma shows the bare root item and never the compact one.
-    preferredRepresentation: fullRepresentation
+    switchWidth: Kirigami.Units.gridUnit * 12
+    switchHeight: Kirigami.Units.gridUnit * 12
     toolTipMainText: "VPN"
     toolTipSubText: [service ? "Tailscale: " + connection : "", express ? "ExpressVPN: " + expressText : ""]
         .filter(line => line).join("\n")
@@ -142,7 +146,7 @@ PlasmoidItem {
         if (signedIn && !regionsRunner.connectedSources.length)
             regionsRunner.connectSource(tool + " regions");
         else if (!signedIn)
-            countries = [];
+            regions = [];
     }
 
     // The click shows at once; the tool's answer, or the watcher, then says what really happened.
@@ -151,44 +155,40 @@ PlasmoidItem {
         driver.connectSource(tool + " " + command);
     }
 
-    function entry(text, run, extra) {
-        return Object.assign({
-            text: text.replace(/&/g, "&&"), run: run, separator: false, visible: true, enabled: true,
-            checkable: false, checked: false, children: []
-        }, extra);
+    function connectTo(region) {
+        drive("connect " + quoted(region.id), "Connecting", region);
     }
 
-    function regionEntry(region) {
-        return entry(region.name, () => drive("connect " + quoted(region.id), "Connecting", region),
-            { checkable: true, checked: express.region === region.id });
+    function switchExpress(on) {
+        if (on)
+            drive("connect", "Connecting");
+        else
+            drive("disconnect", "Disconnecting");
     }
 
-    function expressEntries() {
-        const items = [entry(expressText, () => {}, { enabled: false })];
-        if (express.signed_in) {
-            items.push(expressOn
-                ? entry("Disconnect", () => drive("disconnect", "Disconnecting"))
-                : entry("Connect to " + express.region_name, () => drive("connect", "Connecting")));
-            items.push(entry("Location", () => {}, {
-                children: [regionEntry({ id: "smart", name: "Smart location" }), entry("", () => {}, { separator: true })]
-                    .concat(countries.map(country => country.regions.length === 1
-                        ? regionEntry(country.regions[0])
-                        : entry(country.country, () => {}, { children: country.regions.map(regionEntry) })))
-            }));
+    // Tailscale's menu has the one of these two that applies.
+    function switchTailscale(on) {
+        const item = entries.find(entry => entry.enabled && entry.text === (on ? "Connect" : "Disconnect"));
+        if (!item)
+            return;
+        connection = on ? "Connecting" : "Disconnected";
+        item.run();
+        confirm.restart();
+    }
+
+    // Every word typed has to appear, and names with words that start that way come first ("us" is
+    // the USA before Australia). With nothing typed, Smart location and the one in use lead.
+    function matching(query) {
+        const words = query.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/\s+/).filter(word => word);
+        const smart = { id: "smart", name: "Smart location", search: "smart location" };
+        const all = [smart].concat(regions);
+        if (words.length) {
+            const starts = region => words.every(word => (" " + region.search).includes(" " + word));
+            const found = all.filter(region => words.every(word => region.search.includes(word)));
+            return found.filter(starts).concat(found.filter(region => !starts(region)));
         }
-        items.push(entry("", () => {}, { separator: true }));
-        items.push(entry(express.signed_in ? "Open ExpressVPN" : "Sign in…", () => driver.connectSource(tool + " open")));
-        return items;
-    }
-
-    function menuFor(vpn) {
-        const tailscale = service ? entries : [];
-        const expressvpn = express ? expressEntries() : [];
-        const [own, other, name] = vpn === "expressvpn"
-            ? [expressvpn, tailscale, "Tailscale"] : [tailscale, expressvpn, "ExpressVPN"];
-        if (!own.length || !other.length)
-            return own.concat(other);
-        return own.concat([entry("", () => {}, { separator: true }), entry(name, () => {}, { children: other })]);
+        const used = regions.filter(region => express && region.id === express.region);
+        return [smart].concat(used, regions.filter(region => !used.includes(region)));
     }
 
     Component.onCompleted: {
@@ -224,7 +224,7 @@ PlasmoidItem {
         onNewData: (source, data) => {
             disconnectSource(source);
             if (data["exit code"] === 0)
-                root.countries = JSON.parse(data.stdout);
+                root.regions = JSON.parse(data.stdout);
         }
     }
     // connect, disconnect and open. After a failure, status puts back what the click assumed.
@@ -272,6 +272,12 @@ PlasmoidItem {
         interval: 100
         onTriggered: root.refresh()
     }
+    // Puts the real state back should Tailscale ignore the switch.
+    Timer {
+        id: confirm
+        interval: 4000
+        onTriggered: root.refresh()
+    }
     DBus.SignalWatcher {
         enabled: root.service !== ""
         busType: DBus.BusType.Session
@@ -317,84 +323,199 @@ PlasmoidItem {
         return menu;
     }
 
-    component Mark: MouseArea {
+    compactRepresentation: MouseArea {
         id: button
-        required property string vpn
-        Layout.fillHeight: true
-        Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium + Kirigami.Units.smallSpacing * 2
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
-        property var menu: null
+        property bool wasExpanded: false
+        Layout.minimumWidth: Kirigami.Units.iconSizes.smallMedium + Kirigami.Units.smallSpacing * 2
+        Layout.preferredWidth: Layout.minimumWidth
+        // The press takes focus from an open popup, which closes it before the click arrives.
+        onPressed: wasExpanded = root.expanded
+        onClicked: root.expanded = !wasExpanded
 
-        onPressed: {
-            if (menu)
-                menu.destroy();
-            menu = root.build(root.menuFor(vpn), button);
-            menu.openRelative();
+        Kirigami.Icon {
+            id: shield
+            anchors.centerIn: parent
+            width: Kirigami.Units.iconSizes.smallMedium
+            height: width
+            source: root.expressOn ? "security-high-symbolic" : "security-medium-symbolic"
+            fallback: "network-vpn-symbolic"
+            isMask: true
+            color: Kirigami.Theme.textColor
+            opacity: root.expressOn && !root.expressSettled ? 0.6 : root.expressOn || root.tailscaleOn ? 1 : 0.4
+        }
+        // Tailscale sends traffic through an exit node: a green badge, red when that node is offline.
+        Rectangle {
+            visible: root.exitNode || root.exitNodeOffline
+            anchors { right: shield.right; bottom: shield.bottom }
+            width: Math.round(shield.width * 0.32)
+            height: width
+            radius: width / 2
+            color: root.exitNodeOffline ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.positiveTextColor
         }
     }
 
-    fullRepresentation: RowLayout {
-        spacing: 0
-        Layout.minimumWidth: implicitWidth
-        Layout.preferredWidth: implicitWidth
+    // A VPN's name, its state and its switch.
+    component Header: RowLayout {
+        id: header
+        required property string name
+        required property string detail
+        required property bool on
+        property bool switchable: true
+        signal switched(bool on)
+        default property alias extra: extras.data
+        spacing: Kirigami.Units.smallSpacing
 
-        Mark {
-            vpn: "tailscale"
-            visible: root.service !== "" && !root.offline
-            // Tailscale's mark, nine dots with a bright T.
-            Grid {
-                id: mark
-                anchors.centerIn: parent
-                readonly property real dot: Math.round(Kirigami.Units.iconSizes.smallMedium * 0.2)
-                columns: 3
-                spacing: Math.round(dot * 0.6)
-                Repeater {
-                    model: 9
-                    Rectangle {
-                        required property int index
-                        width: mark.dot
-                        height: mark.dot
-                        radius: width / 2
-                        color: Kirigami.Theme.textColor
-                        opacity: [3, 4, 5, 7].includes(index) ? 1 : 0.35
-                    }
+        ColumnLayout {
+            spacing: 0
+            PlasmaExtras.Heading {
+                level: 4
+                text: header.name
+            }
+            PlasmaComponents.Label {
+                Layout.fillWidth: true
+                text: header.detail
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                opacity: 0.7
+            }
+        }
+        RowLayout {
+            id: extras
+            spacing: 0
+        }
+        PlasmaComponents.Switch {
+            visible: header.switchable
+            checked: header.on
+            Accessible.name: header.name
+            onToggled: {
+                header.switched(checked);
+                // Toggling replaced the binding with a plain value.
+                checked = Qt.binding(() => header.on);
+            }
+        }
+    }
+
+    fullRepresentation: ColumnLayout {
+        id: popup
+        readonly property bool signedIn: root.express !== null && root.express.signed_in
+        Layout.minimumWidth: Kirigami.Units.gridUnit * 18
+        Layout.preferredWidth: Layout.minimumWidth
+        Layout.maximumWidth: Layout.minimumWidth
+        Layout.minimumHeight: signedIn ? Kirigami.Units.gridUnit * 24 : implicitHeight
+        Layout.preferredHeight: Layout.minimumHeight
+        Layout.maximumHeight: Layout.minimumHeight
+        spacing: Kirigami.Units.smallSpacing
+
+        function reset() {
+            search.text = "";
+            list.positionViewAtBeginning();
+            search.forceActiveFocus();
+        }
+        Component.onCompleted: reset()
+        Connections {
+            target: root
+            function onExpandedChanged() {
+                if (root.expanded)
+                    popup.reset();
+            }
+        }
+
+        Header {
+            visible: root.service !== ""
+            Layout.fillWidth: true
+            name: "Tailscale"
+            detail: root.connection
+            on: root.tailscaleOn || root.connection === "Connecting"
+            onSwitched: on => root.switchTailscale(on)
+
+            // Accounts, this device and exit nodes: Tailscale's own menu.
+            PlasmaComponents.ToolButton {
+                id: more
+                property var menu: null
+                icon.name: "overflow-menu"
+                display: PlasmaComponents.ToolButton.IconOnly
+                text: "Tailscale menu"
+                onClicked: {
+                    if (menu)
+                        menu.destroy();
+                    menu = root.build(root.entries, more);
+                    menu.openRelative();
                 }
             }
-            // Traffic leaves through an exit node: a green badge, red when that node is offline.
-            Rectangle {
-                visible: root.exitNode || root.exitNodeOffline
-                anchors { right: mark.right; bottom: mark.bottom; margins: -mark.dot / 2 }
-                width: mark.dot * 1.6
-                height: width
-                radius: width / 2
-                color: root.exitNodeOffline ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.positiveTextColor
+        }
+        Kirigami.Separator {
+            visible: root.service !== "" && root.express !== null
+            Layout.fillWidth: true
+        }
+        Header {
+            visible: root.express !== null
+            Layout.fillWidth: true
+            name: "ExpressVPN"
+            detail: root.expressText
+            on: root.expressOn && root.express.state !== "Disconnecting"
+            switchable: popup.signedIn
+            onSwitched: on => root.switchExpress(on)
+
+            PlasmaComponents.ToolButton {
+                icon.name: "window-new"
+                display: popup.signedIn ? PlasmaComponents.ToolButton.IconOnly : PlasmaComponents.ToolButton.TextBesideIcon
+                text: popup.signedIn ? "Open ExpressVPN" : "Sign in…"
+                onClicked: {
+                    driver.connectSource(root.tool + " open");
+                    root.expanded = false;
+                }
             }
         }
-        // ExpressVPN's own red mark, dim while it connects or disconnects.
-        Mark {
-            vpn: "expressvpn"
-            visible: root.expressOn
-            Kirigami.Icon {
-                anchors.centerIn: parent
-                width: Kirigami.Units.iconSizes.small
-                height: width
-                source: "/usr/share/pixmaps/expressvpn.png"
-                opacity: root.expressSettled ? 1 : 0.4
+        PlasmaExtras.SearchField {
+            id: search
+            visible: popup.signedIn
+            Layout.fillWidth: true
+            placeholderText: "Search locations…"
+            onTextChanged: list.currentIndex = 0
+            Keys.onDownPressed: list.incrementCurrentIndex()
+            Keys.onUpPressed: list.decrementCurrentIndex()
+            onAccepted: list.choose(list.currentIndex)
+        }
+        PlasmaComponents.ScrollView {
+            visible: popup.signedIn
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            ListView {
+                id: list
+                clip: true
+                model: popup.signedIn ? root.matching(search.text) : []
+                // A new model, which each change of state brings too, would leave nothing selected.
+                onModelChanged: currentIndex = 0
+                highlightMoveDuration: 0
+
+                function choose(index) {
+                    if (index >= 0 && index < count)
+                        root.connectTo(model[index]);
+                }
+
+                delegate: PlasmaComponents.ItemDelegate {
+                    required property var modelData
+                    required property int index
+                    readonly property bool used: root.express !== null && root.express.region === modelData.id
+                    width: ListView.view.width
+                    text: modelData.name
+                    highlighted: ListView.isCurrentItem
+                    icon.name: used ? "checkmark" : "mark-location-symbolic"
+                    onClicked: list.choose(index)
+                }
+
+                PlasmaExtras.PlaceholderMessage {
+                    anchors.centerIn: parent
+                    width: parent.width
+                    visible: list.count === 0
+                    text: "No location matches"
+                }
             }
         }
-        Mark {
-            vpn: "tailscale"
-            visible: (root.service === "" || root.offline) && !root.expressOn
-            Kirigami.Icon {
-                anchors.centerIn: parent
-                width: Kirigami.Units.iconSizes.smallMedium
-                height: width
-                source: "security-medium-symbolic"
-                fallback: "network-vpn-symbolic"
-                isMask: true
-                color: Kirigami.Theme.textColor
-                opacity: 0.4
-            }
+        Item {
+            visible: !popup.signedIn
+            Layout.fillHeight: true
         }
     }
 }

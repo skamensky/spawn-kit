@@ -4,7 +4,7 @@
   "KPlugin": {
     "Id": "tech.shmuel.vpn",
     "Name": "VPN",
-    "Description": "The active VPNs, Tailscale and ExpressVPN, each with its menu",
+    "Description": "Switches for Tailscale and ExpressVPN, with a search of ExpressVPN's locations",
     "Icon": "network-vpn",
     "Category": "System Information",
     "License": "MIT"

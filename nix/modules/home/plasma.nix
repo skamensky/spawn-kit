@@ -493,7 +493,7 @@ in
               '';
             }
             # The VPNs in use: `tailscale systray` (clients.nix) and ExpressVPN (its host role, over
-            # spawnkit-vpn), each with its menu.
+            # spawnkit-vpn), behind one icon.
             "tech.shmuel.vpn"
             "tech.shmuel.battery"
             # The current layout: a click switches between two, or opens a menu of more.

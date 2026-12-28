@@ -3,7 +3,8 @@
   spawnkit-vpn status              JSON {expressvpn, tailscale}
   spawnkit-vpn wait KEY            blocks until ExpressVPN's `key` is no longer KEY (or ten
                                    minutes have passed), then prints its status
-  spawnkit-vpn regions             JSON [{country, regions: [{id, name}]}], empty until signed in
+  spawnkit-vpn regions             JSON [{id, name, search}] by name, empty until signed in; search holds
+                                   the lower-case words a location is found by
   spawnkit-vpn connect [REGION]    a region's id, or smart; without one, the last region used
   spawnkit-vpn disconnect
   spawnkit-vpn open                starts ExpressVPN's own window, where signing in happens
@@ -17,19 +18,22 @@ tailscale is null when it is not installed, otherwise {state, exit_node}. The pa
 import argparse
 import json
 import os
+import re
 import selectors
 import shutil
 import signal
 import subprocess
 import sys
 import time
+import unicodedata
 
 CTL = "/opt/expressvpn/bin/expressvpnctl"
 CLIENT = "/opt/expressvpn/bin/expressvpn-client"
-# Region ids join words with hyphens, country first: these first words are half a country's name.
-HALF_NAMES = {"bosnia", "cayman", "costa", "czech", "dominican", "el", "hong", "isle", "new", "north",
-              "puerto", "saudi", "south", "sri", "united"}
-UPPER = {"usa", "us", "uk", "uae", "dc"}
+UPPER = {"usa", "uk", "cbd"}
+SMALL = {"and", "of"}
+# What people type for a country whose region ids use another name.
+ALIASES = {"usa": "united states america", "uk": "united kingdom great britain england", "netherlands": "holland",
+           "czech": "czechia", "turkey": "türkiye", "côte": "ivory coast"}
 WAIT_SECONDS = 600
 
 
@@ -47,13 +51,15 @@ def ctl(*arguments, timeout=5):
     return done.stdout.strip()
 
 
-def words(region):
-    return " ".join(word.upper() if word in UPPER else word.capitalize() for word in region.split("-"))
+def name(region):
+    """Ids look like usa-new-york, isle-of-man, côte-d’ivoire and india-(via-uk)."""
+    if region == "smart":
+        return "Smart location"
 
-
-def country(region):
-    parts = region.split("-")
-    return words("-".join(parts[:2 if parts[0] in HALF_NAMES else 1]))
+    def word(match):
+        text = match.group()
+        return text.upper() if text in UPPER else text if text in SMALL or text == "via" else text.capitalize()
+    return re.sub(r"[^\W_]{2,}", word, region.replace("-", " "))
 
 
 def expressvpn():
@@ -64,8 +70,7 @@ def expressvpn():
         signed_in = "Not logged in" not in ctl("status")
     except Failed:
         state, region, signed_in = "Unavailable", "", False
-    name = "Smart location" if region == "smart" else words(region)
-    return {"state": state, "region": region, "region_name": name, "signed_in": signed_in,
+    return {"state": state, "region": region, "region_name": name(region), "signed_in": signed_in,
             "key": f"{state}/{region}/{signed_in}"}
 
 
@@ -112,13 +117,18 @@ def wait(key):
             monitor.wait()
 
 
+def plain(text):
+    """Lower case without accents, so that "cote" finds Côte."""
+    return "".join(c for c in unicodedata.normalize("NFD", text.lower()) if not unicodedata.combining(c))
+
+
 def regions():
-    grouped = {}
-    for region in ctl("get", "regions").splitlines():
-        region = region.strip()
-        if region and region != "smart":
-            grouped.setdefault(country(region), []).append({"id": region, "name": words(region)})
-    return [{"country": name, "regions": sorted(grouped[name], key=lambda r: r["name"])} for name in sorted(grouped)]
+    found = []
+    for region in ctl("get", "regions").split():
+        if region != "smart":
+            aliases = ALIASES.get(region.split("-")[0], "")
+            found.append({"id": region, "name": name(region), "search": plain(f"{name(region)} {aliases}")})
+    return sorted(found, key=lambda r: r["search"])
 
 
 def open_client():
