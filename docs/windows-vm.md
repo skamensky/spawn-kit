@@ -143,7 +143,8 @@ Windows Update from replacing drivers (`ExcludeWUDriversInQualityUpdate` and
 `DriverSearching\SearchOrderConfig=0`; device installation ignores the policy),
 because the driver it delivered (616.56) bug-checks the passed-through RTX, and
 replacing it while loaded crashed a fresh install, removes any other NVIDIA display
-package from the driver store, configures automatic sign-in,
+package from the driver store, configures automatic sign-in and keeps the empty password
+from expiring (Windows' 42-day default would stop sign-in at a password prompt),
 sets the input languages to `windows_guest_input_languages` (English US
 then Hebrew, switched by Win+Space or Alt+Shift; display language and format unchanged),
 hides the lock screen and disables console lock, display blanking and AC sleep:

@@ -344,6 +344,19 @@
     path: HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon
     name: AutoLogonCount
     state: absent
+# Windows expires local passwords after 42 days, the empty one too; automatic sign-in then
+# stops at a password prompt.
+- name: Keep the empty password from expiring
+  ansible.windows.win_powershell:
+    parameters:
+      User: '{{ cfg.user }}'
+    script: |
+      [CmdletBinding(SupportsShouldProcess)]
+      param([string]$User)
+      $ErrorActionPreference = 'Stop'
+      $WhatIfPreference = $false
+      $Ansible.Changed = $null -ne (Get-LocalUser -Name $User).PasswordExpires
+      if ($Ansible.Changed -and -not $Ansible.CheckMode) { Set-LocalUser -Name $User -PasswordNeverExpires $true }
 - name: Hide the lock screen
   ansible.windows.win_regedit:
     path: HKLM:\SOFTWARE\Policies\Microsoft\Windows\Personalization
