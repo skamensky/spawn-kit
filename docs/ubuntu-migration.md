@@ -741,7 +741,8 @@ GNOME stays installed, so the session is chosen at login and the trial is revers
   (`spawnkit-task-manager show --rescue`, `status`, `pressure`; the list is
   `spawnkit-stats top`). The `memory_guard` host role installs earlyoom, which ends
   the biggest process once both RAM and swap are under 10% free, never the session or
-  remote access, reserves memory up the cgroup chain to the user manager (Plasma's
+  remote access, adds a swap file of `extra_swap_gib` (16 GB on the laptop, where `/tmp`
+  lives in RAM and the Windows VM pins 12 GB), reserves memory up the cgroup chain to the user manager (Plasma's
   session slice holds its own reserve) and raises the user manager's memlock limit,
   also on the running one. Ubuntu's systemd-oomd watches no cgroup and would end a
   whole app scope.

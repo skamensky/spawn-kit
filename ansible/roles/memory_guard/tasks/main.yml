@@ -33,6 +33,34 @@
     enabled: true
     state: started
   when: not ansible_check_mode
+# The VM's memory is pinned and /tmp is a tmpfs, so what else is in RAM needs swap to move to.
+- name: Add the extra swap file
+  when: cfg.extra_swap_gib > 0
+  block:
+    - name: Create the extra swap file
+      ansible.builtin.shell: |
+        set -eu
+        # Written under another name first, so an interrupted run never leaves a partial file.
+        rm -f /spawnkit-swap.img.new
+        (umask 077; fallocate -l {{ cfg.extra_swap_gib }}G /spawnkit-swap.img.new)
+        mkswap /spawnkit-swap.img.new
+        mv /spawnkit-swap.img.new /spawnkit-swap.img
+      args:
+        creates: /spawnkit-swap.img
+    - name: Use the extra swap file from every boot
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^/spawnkit-swap\.img\s'
+        line: /spawnkit-swap.img none swap sw 0 0
+    - name: Use the extra swap file now
+      ansible.builtin.shell: |
+        set -eu
+        if swapon --show=NAME --noheadings | grep -qx /spawnkit-swap.img; then exit 0; fi
+        swapon /spawnkit-swap.img
+        echo enabled
+      register: memory_guard_swapon
+      changed_when: "'enabled' in memory_guard_swapon.stdout"
+      when: not ansible_check_mode
 - name: Create the reserve drop-in directories
   ansible.builtin.file:
     path: /etc/systemd/system/{{ item }}.d

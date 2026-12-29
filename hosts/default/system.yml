@@ -44,6 +44,8 @@ desktop_session: ""
 boot_splash: false
 # KDE Plasma 6 as a second session in GDM, without SDDM or the Kubuntu app set.
 plasma: false
+# Size of a swap file beside the one Ubuntu's installer made (memory_guard role); 0 adds none.
+extra_swap_gib: 0
 # Session GDM preselects for the user, such as "plasma" or "ubuntu"; empty leaves it alone.
 default_session: ""
 ssh_port: 2222

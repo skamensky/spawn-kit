@@ -17,6 +17,9 @@ desktop_session: wayland
 # Trial (migration D7); GNOME stays installed as the fallback session.
 plasma: true
 boot_splash: true
+# /tmp is a tmpfs that may grow to half of RAM (16 GB) and the Windows VM pins 12 GB, more than
+# the installer's 8 GB swap file covers: on 2026-12-29 earlyoom ended the VM as it started.
+extra_swap_gib: 16
 default_session: plasma
 virtualization: true
 iommu: true
