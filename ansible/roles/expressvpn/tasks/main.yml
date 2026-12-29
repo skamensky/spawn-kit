@@ -45,6 +45,11 @@
 - name: Let Tailscale through ExpressVPN
   when: cfg.tailscale
   block:
+    # A blocked LAN search suffix can stall libc before it tries the tailnet suffix.
+    # Ask resolved directly so it can use per-link DNS for short names.
+    - name: Resolve Tailscale short names through systemd-resolved
+      ansible.builtin.apt:
+        name: libnss-resolve
     - name: Install the firewall exception for Tailscale
       ansible.builtin.copy:
         src: spawnkit-tailscale-beside-expressvpn.nft

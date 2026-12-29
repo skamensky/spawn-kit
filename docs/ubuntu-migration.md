@@ -671,6 +671,10 @@ GNOME stays installed, so the session is chosen at login and the trial is revers
   ExpressVPN is. Its popup has a switch for Tailscale, through Tailscale's tray app (user
   service `tailscale-systray`), and one for ExpressVPN with a search of its locations, which
   come from `spawnkit-vpn`, over the `expressvpnctl` that the `expressvpn` host role installs.
+  On hosts with both VPNs, the role installs `libnss-resolve` so applications
+  using the system resolver can look up Tailscale short names even when ExpressVPN
+  blocks the LAN DNS server. Verify with `getent ahostsv4 personal-cloud` while
+  connected. A successful `tailscale ping` alone does not test system name resolution.
   The Bluetooth applet (`tech.shmuel.bluetooth`) lists only paired devices, so a
   device whose pairing changed on its side (a Logitech mouse takes a new address
   whenever a channel button pairs again) would only fail to connect. While its popup
