@@ -768,7 +768,10 @@ GNOME stays installed, so the session is chosen at login and the trial is revers
   service reads the unread count from the page and publishes it through the Unity
   launcher API, and the task manager draws that count on the icon's corner.
   `spawnkit-badges set APP N` and `list` drive it by hand (2026-11-05: a set count
-  showed on the WhatsApp icon).
+  showed on the WhatsApp icon). Through the same connection it opens links clicked in
+  WhatsApp in the main Chrome, since the WhatsApp profile is signed in to nothing else
+  (`spawnkit-badges open-url URL` does the same by hand); links to WhatsApp's own hosts
+  stay in its window, and with the service stopped links open in the WhatsApp profile.
   `spawnkit-facebook` gives agents Facebook as Shmuel (search, profiles, groups,
   posts; JSON out) through another dedicated Chrome profile
   (`~/.local/share/spawnkit/facebook-chrome`, DevTools on 127.0.0.1:9334), logged in

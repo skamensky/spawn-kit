@@ -8,12 +8,15 @@ set APP COUNT   set APP's badge (a desktop file id without .desktop); 0 clears i
 list            print the current counts as JSON
 tags            print the current tags as JSON: {app: {"text": ..., "tone": ...}}, tone one of
                 "positive", "neutral", "starting" or "stopping"
+open-url URL    open URL in the main Chrome and bring its window forward
 chrome-profile TITLE
                 print whose Chrome profile the window titled TITLE belongs to, or nothing if
                 that can't be told
 
 WhatsApp Web shows its unread count only inside the page, so its window runs a dedicated Chrome
 profile with DevTools on a local port, and serve reads the count from the page every few seconds.
+That profile is signed in to nothing else, so over the same connection serve also takes the links
+clicked in the page that lead outside the app and opens them in the main Chrome.
 
 The Windows VM's launcher is tagged "starting" while it boots, "RTX" when the running VM holds the
 RTX (the GPU is bound to vfio-pci), "no RTX" when it runs without it and "stopping" while it shuts
@@ -36,7 +39,8 @@ from dbus_next.service import PropertyAccess, ServiceInterface, dbus_property, m
 NAME = "tech.shmuel.Badges"
 PATH = "/tech/shmuel/Badges"
 POLL_SECONDS = 5
-# app id -> (DevTools port, page URL prefix, expression returning the unread count)
+# app id -> (DevTools port, page URL prefix, expression returning the unread count, hosts whose
+# links (and their subdomains') stay in the app)
 WEB_APPS = {
     "chrome-web.whatsapp.com__-Default": (
         9333,
@@ -44,8 +48,40 @@ WEB_APPS = {
         """[...document.querySelectorAll('#pane-side [aria-label]')]
              .map(e => /^(\\d+) unread message/.exec(e.getAttribute('aria-label')))
              .reduce((n, m) => n + (m ? Number(m[1]) : 0), 0)""",
+        ["whatsapp.com", "wa.me"],
     ),
 }
+# Hands outside links to serve through the spawnkitOpenUrl binding. Each poll renews the beat;
+# without a recent one (serve stopped) links open as they would without this script.
+LINKS_SCRIPT = """(() => {
+  window.__spawnkitLinks?.stop();
+  const hosts = HOSTS, nativeOpen = window.open, listeners = new AbortController();
+  const links = window.__spawnkitLinks = {
+    beat: Date.now(),
+    stop() { listeners.abort(); window.open = nativeOpen; },
+  };
+  const take = target => {
+    let url;
+    try { url = new URL(target, location.href); } catch { return false; }
+    if (!/^https?:$/.test(url.protocol) || Date.now() - links.beat > BEAT_MS || !window.spawnkitOpenUrl
+        || hosts.some(host => url.hostname === host || url.hostname.endsWith('.' + host))) return false;
+    window.spawnkitOpenUrl(url.href);
+    return true;
+  };
+  const click = event => {
+    if (event.button > 1) return;
+    const link = event.composedPath().find(node => node instanceof HTMLAnchorElement && node.href);
+    if (link && !link.hasAttribute('download') && take(link.href)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  };
+  for (const type of ['click', 'auxclick'])
+    window.addEventListener(type, click, { capture: true, signal: listeners.signal });
+  window.open = function (target, ...rest) {
+    return target && take(target) ? null : nativeOpen.call(window, target, ...rest);
+  };
+})()"""
 WINDOWS_POLL_SECONDS = 1
 WINDOWS_CONFIG = "/etc/spawnkit/windows.json"
 WINDOWS_PHASE = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "spawnkit/windows-phase.json"
@@ -120,19 +156,65 @@ def page_socket(port, prefix):
     return next((p["webSocketDebuggerUrl"] for p in pages if p["type"] == "page" and p["url"].startswith(prefix)), None)
 
 
-async def unread(port, prefix, expression):
-    """The page's unread count, or 0 when the window is closed or the page is not ready."""
+async def open_url(url):
+    """Open URL in the main Chrome, in a unit of its own so a Chrome this starts outlives serve.
+    Chrome may not raise its own window on Wayland, so spawnkit-search does."""
+    if not url.startswith(("https://", "http://")):
+        raise ValueError(f"not a web address: {url}")
+    chrome = await asyncio.create_subprocess_exec("systemd-run", "--user", "--collect", "--quiet", "--wait", "google-chrome", url)
     try:
-        socket = await asyncio.to_thread(page_socket, port, prefix)
-        if not socket:
-            return 0
-        async with websockets.connect(socket, max_size=None, open_timeout=3) as ws:
-            await ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {"expression": expression, "returnByValue": True}}))
-            reply = json.loads(await asyncio.wait_for(ws.recv(), 3))
-        value = reply.get("result", {}).get("result", {}).get("value")
-        return value if isinstance(value, int) and value > 0 else 0
-    except (OSError, asyncio.TimeoutError, websockets.WebSocketException, ValueError):
-        return 0
+        await asyncio.wait_for(chrome.wait(), 3)  # returns once a running Chrome has the link
+    except asyncio.TimeoutError:
+        chrome.kill()  # only the waiting client: the unit is the browser itself, just started
+        await chrome.wait()
+    focus = await asyncio.create_subprocess_exec("spawnkit-search", "launch", "google-chrome.desktop", stdout=subprocess.DEVNULL)
+    await focus.wait()
+
+
+async def open_link(url):
+    try:
+        await open_url(url)
+    except (OSError, ValueError) as err:
+        print(f"opening a link failed: {err!r}", file=sys.stderr, flush=True)
+
+
+async def watch(ws, expression, hosts, set_count):
+    """Keep the page's count current and open its outside links until the connection ends."""
+    script = LINKS_SCRIPT.replace("HOSTS", json.dumps(hosts)).replace("BEAT_MS", str(POLL_SECONDS * 3000))
+    count_expression = f"window.__spawnkitLinks && (window.__spawnkitLinks.beat = Date.now()), {expression}"
+    opening = set()
+    sent = 0
+
+    async def send(method, **params):
+        nonlocal sent
+        sent += 1
+        await ws.send(json.dumps({"id": sent, "method": method, "params": params}))
+        return sent
+
+    await send("Page.enable")
+    await send("Runtime.enable")
+    await send("Runtime.addBinding", name="spawnkitOpenUrl")
+    await send("Page.addScriptToEvaluateOnNewDocument", source=script)
+    await send("Runtime.evaluate", expression=script)
+    loop = asyncio.get_running_loop()
+    while True:
+        poll_id = await send("Runtime.evaluate", expression=count_expression, returnByValue=True)
+        due, answered = loop.time() + POLL_SECONDS, False
+        while (left := due - loop.time()) > 0:
+            try:
+                message = json.loads(await asyncio.wait_for(ws.recv(), left))
+            except asyncio.TimeoutError:
+                break
+            if message.get("id") == poll_id:
+                answered = True
+                value = message.get("result", {}).get("result", {}).get("value")
+                set_count(value if isinstance(value, int) and value > 0 else 0)
+            elif message.get("method") == "Runtime.bindingCalled" and message["params"]["name"] == "spawnkitOpenUrl":
+                task = asyncio.create_task(open_link(message["params"]["payload"]))
+                opening.add(task)
+                task.add_done_callback(opening.discard)
+        if not answered:
+            return
 
 
 class WindowsTag:
@@ -213,10 +295,18 @@ def host_config_phase():
         return None
 
 
-async def poll(badges):
+async def poll(badges, app):
+    """Follow APP's page; its count is 0 while the window is closed or the page is not ready."""
+    port, prefix, expression, hosts = WEB_APPS[app]
     while True:
-        for app, (port, prefix, expression) in WEB_APPS.items():
-            badges.set(app, await unread(port, prefix, expression))
+        try:
+            socket = await asyncio.to_thread(page_socket, port, prefix)
+            if socket:
+                async with websockets.connect(socket, max_size=None, open_timeout=3) as ws:
+                    await watch(ws, expression, hosts, lambda count: badges.set(app, count))
+        except (OSError, asyncio.TimeoutError, websockets.WebSocketException, ValueError):
+            pass
+        badges.set(app, 0)
         await asyncio.sleep(POLL_SECONDS)
 
 
@@ -234,7 +324,7 @@ async def serve():
     bus.export(PATH + "/launcher", launcher)
     bus.export(PATH, badges)
     await bus.request_name(NAME)
-    await asyncio.gather(poll(badges), poll_windows(badges), bus.wait_for_disconnect())
+    await asyncio.gather(*(poll(badges, app) for app in WEB_APPS), poll_windows(badges), bus.wait_for_disconnect())
 
 
 async def call(member, *args):
@@ -271,6 +361,8 @@ def main(argv):
         print(asyncio.run(call("call_list")))
     elif argv[:1] == ["tags"]:
         print(asyncio.run(call("get_tags")))
+    elif argv[:1] == ["open-url"] and len(argv) == 2:
+        asyncio.run(open_url(argv[1]))
     elif argv[:1] == ["chrome-profile"] and len(argv) == 2:
         print(chrome_profile(argv[1]))
     else:
